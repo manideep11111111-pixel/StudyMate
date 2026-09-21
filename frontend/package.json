@@ -1,0 +1,26 @@
+{
+  "name": "studymate-ai-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "ai-service": "cd ../ai-service && python3 -m uvicorn app.main:app --port 8080 --reload",
+    "backend": "cd ../backend && ./mvnw spring-boot:run"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "lucide-react": "^0.344.0",
+    "canvas-confetti": "^1.9.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.10",
+    "vite": "^5.4.2"
+  }
+}
