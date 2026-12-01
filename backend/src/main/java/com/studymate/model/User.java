@@ -1,5 +1,6 @@
 package com.studymate.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -21,7 +22,12 @@ public class User {
     private String id;
     private String email;
     private String name;
+    @JsonIgnore
+    private String passwordHash;
     private List<String> enrolledCourses;
-    private String currentTargetExam;
+    private String targetExam;
+    private String role;
+    private String initials;
+    private String avatarBg;
     private LocalDateTime createdAt;
 }

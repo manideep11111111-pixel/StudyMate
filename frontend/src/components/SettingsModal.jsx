@@ -106,8 +106,9 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
               onChange={(e) => setConfig({ ...config, model: e.target.value })}
               className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
             >
-              <option value="gemini-1.5-flash">Gemini 1.5 Flash (Ultra-fast & multimodal)</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recommended fast & accurate)</option>
               <option value="gemini-2.0-flash">Gemini 2.0 Flash (Next-gen reasoning)</option>
+              <option value="gemini-1.5-flash">Gemini 1.5 Flash (Legacy)</option>
               <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep complex analysis)</option>
               <option value="gpt-4o-mini">OpenAI GPT-4o-mini</option>
               <option value="gpt-4o">OpenAI GPT-4o</option>

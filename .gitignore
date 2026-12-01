@@ -21,6 +21,9 @@ ENV/
 .venv/
 ai-service/__pycache__/
 ai-service/app/__pycache__/
+ai-service/data/
+*.db
+*.sqlite*
 
 # Environment and sensitive keys
 .env

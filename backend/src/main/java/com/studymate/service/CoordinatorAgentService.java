@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -33,7 +34,19 @@ public class CoordinatorAgentService {
     }
 
     public Map<String, Object> processStudentRequest(String message, String documentId) {
-        String lower = message.toLowerCase();
+        String lower = message.toLowerCase().trim();
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("hh:mm a"));
+
+        List<String> greetings = List.of("hi", "hello", "hey", "hola", "greetings", "good morning", "good evening", "howdy");
+        if (greetings.contains(lower) || greetings.stream().anyMatch(g -> lower.startsWith(g + " "))) {
+            return Map.of(
+                    "agent", "COORDINATOR",
+                    "delegationReason", "Welcome & Intent Discovery",
+                    "content", "👋 **Hello! Welcome to StudyMate AI.**\n\nI am your personalized academic assistant. How can I assist you with your studies today?\n- 🧠 **Ask a doubt** (e.g., *Explain Dijkstra's algorithm*)\n- 📅 **Create a timetable** (e.g., *Generate a 14-day study plan*)\n- 🎯 **Practice quizzes** (e.g., *Quiz me on Operating System Deadlocks*)\n- 📄 **Upload notes / PDFs** in the **RAG Documents** tab to ask questions based on your lecture slides!",
+                    "timestamp", time,
+                    "coordinatorNote", "Greeting recognized. Awaiting student learning request."
+            );
+        }
 
         AgentType delegatedAgent = AgentType.TUTOR;
         String delegationReason = "Concept explanation, doubts resolution, and intuitive breakdown";
@@ -78,7 +91,7 @@ public class CoordinatorAgentService {
             content = tutorAgentService.generateExplanation(message);
         }
 
-        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("hh:mm a"));
+        time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("hh:mm a"));
 
         return Map.of(
                 "agent", delegatedAgent.name(),

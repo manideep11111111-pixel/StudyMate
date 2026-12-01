@@ -1,4 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
 import { 
   BotIcon, 
   SendIcon, 
@@ -9,9 +13,10 @@ import {
   FileTextIcon, 
   LightbulbIcon, 
   TrendingUpIcon, 
-  RefreshCwIcon 
+  RefreshCwIcon,
+  TrashIcon
 } from './Icons';
-import { sendCoordinatorMessage } from '../services/api';
+import { sendCoordinatorMessage, getChatHistory, clearChatHistory } from '../services/api';
 
 const AGENT_CONFIGS = {
   COORDINATOR: {
@@ -65,15 +70,13 @@ const AGENT_CONFIGS = {
   }
 };
 
-export default function CoordinatorChat({ documents = [] }) {
-  const [messages, setMessages] = useState([
-    {
-      id: 'welcome-1',
-      role: 'assistant',
-      agent: 'COORDINATOR',
-      delegatedTo: 'TUTOR',
-      delegationReason: 'Welcome & System Overview',
-      content: `### Welcome to StudyMate AI! 🎓
+const WELCOME_MESSAGE = {
+  id: 'welcome-1',
+  role: 'assistant',
+  agent: 'COORDINATOR',
+  delegatedTo: 'TUTOR',
+  delegationReason: 'Welcome & System Overview',
+  content: `### Welcome to StudyMate AI! 🎓
 
 I am your **AI Coordinator**. Tell me what you're working on today, and I'll delegate tasks to our specialized agents:
 
@@ -85,14 +88,41 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
 - 📈 **Progress Agent**: Review mastery trends and identify weak areas
 
 *Try one of the quick suggestions below or type your own question!*`,
-      timestamp: new Date().toLocaleTimeString(),
-    }
-  ]);
+  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+};
 
+export default function CoordinatorChat({
+  documents = [],
+  initialDocId = '',
+  pendingPrompt = '',
+  onConsumePendingPrompt,
+}) {
+  const [messages, setMessages] = useState([WELCOME_MESSAGE]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [selectedDocId, setSelectedDocId] = useState('');
+  const [selectedDocId, setSelectedDocId] = useState(initialDocId);
   const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    if (initialDocId) {
+      setSelectedDocId(initialDocId);
+    }
+  }, [initialDocId]);
+
+  useEffect(() => {
+    if (pendingPrompt) {
+      setInput(pendingPrompt);
+      onConsumePendingPrompt?.();
+    }
+  }, [pendingPrompt, onConsumePendingPrompt]);
+
+  useEffect(() => {
+    getChatHistory().then((history) => {
+      if (Array.isArray(history) && history.length > 0) {
+        setMessages([WELCOME_MESSAGE, ...history]);
+      }
+    });
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -102,6 +132,12 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
     scrollToBottom();
   }, [messages, loading]);
 
+  const handleClearHistory = async () => {
+    if (!window.confirm('Clear your saved chat history?')) return;
+    await clearChatHistory();
+    setMessages([WELCOME_MESSAGE]);
+  };
+
   const handleSend = async (customText = null) => {
     const textToSend = customText || input;
     if (!textToSend.trim() || loading) return;
@@ -110,7 +146,7 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
       id: 'user_' + Date.now(),
       role: 'user',
       content: textToSend.trim(),
-      timestamp: new Date().toLocaleTimeString(),
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       documentId: selectedDocId || null,
     };
 
@@ -120,16 +156,16 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
 
     try {
       const response = await sendCoordinatorMessage(textToSend, messages, selectedDocId);
-      
+
       const assistantMsg = {
         id: 'assistant_' + Date.now(),
         role: 'assistant',
         agent: 'COORDINATOR',
-        delegatedTo: response.agent || 'TUTOR',
-        delegationReason: response.delegationReason || 'Processed query',
-        coordinatorNote: response.coordinatorNote,
-        content: response.content,
-        timestamp: response.timestamp || new Date().toLocaleTimeString(),
+        delegatedTo: response?.agent || 'TUTOR',
+        delegationReason: response?.delegationReason || 'Processed query',
+        coordinatorNote: response?.coordinatorNote,
+        content: response?.content || 'No response content was returned. Please check your AI settings or try again.',
+        timestamp: response?.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
@@ -142,7 +178,7 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
           agent: 'COORDINATOR',
           delegatedTo: 'TUTOR',
           content: 'Sorry, I encountered an issue processing your request. Please try again or check your settings.',
-          timestamp: new Date().toLocaleTimeString(),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         }
       ]);
     } finally {
@@ -176,8 +212,8 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
           </div>
         </div>
 
-        {/* Document Context Selector (RAG) */}
-        <div className="flex items-center space-x-2 text-xs">
+        {/* Document Context Selector (RAG) & Clear History */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <FileTextIcon className="w-4 h-4 text-pink-400" />
           <span className="text-slate-400">RAG Context:</span>
           <select
@@ -192,6 +228,15 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
               </option>
             ))}
           </select>
+          {messages.length > 1 && (
+            <button
+              onClick={handleClearHistory}
+              className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-red-400 hover:border-red-500/40 transition-colors"
+              title="Clear Chat History"
+            >
+              <TrashIcon className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -236,9 +281,59 @@ I am your **AI Coordinator**. Tell me what you're working on today, and I'll del
                 }`}
               >
                 {/* Content Rendering */}
-                <div className="prose prose-invert prose-sm max-w-none space-y-2 whitespace-pre-wrap leading-relaxed">
-                  {msg.content}
-                </div>
+                {isUser ? (
+                  <div className="text-sm whitespace-pre-wrap leading-relaxed">
+                    {msg.content}
+                  </div>
+                ) : (
+                  <div className="text-sm leading-relaxed space-y-2.5">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm, remarkMath]}
+                      rehypePlugins={[rehypeKatex]}
+                      components={{
+                        h1: ({ children }) => <h1 className="text-lg font-bold text-white mt-2 mb-1">{children}</h1>,
+                        h2: ({ children }) => <h2 className="text-base font-bold text-indigo-200 mt-2 mb-1">{children}</h2>,
+                        h3: ({ children }) => <h3 className="text-sm font-bold text-indigo-300 mt-2 mb-1">{children}</h3>,
+                        p: ({ children }) => <p className="text-slate-200 leading-relaxed my-1.5">{children}</p>,
+                        ul: ({ children }) => <ul className="list-disc pl-5 space-y-1 text-slate-200 my-1.5">{children}</ul>,
+                        ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1 text-slate-200 my-1.5">{children}</ol>,
+                        li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+                        blockquote: ({ children }) => (
+                          <blockquote className="border-l-2 border-pink-500/60 bg-slate-900/60 px-3 py-2 rounded-r-lg italic text-slate-300 my-2">
+                            {children}
+                          </blockquote>
+                        ),
+                        table: ({ children }) => (
+                          <div className="overflow-x-auto my-2 rounded-xl border border-slate-700/80">
+                            <table className="w-full text-xs text-left border-collapse">{children}</table>
+                          </div>
+                        ),
+                        thead: ({ children }) => <thead className="bg-slate-900/90 text-indigo-300">{children}</thead>,
+                        th: ({ children }) => <th className="px-3 py-2 font-semibold border-b border-slate-700">{children}</th>,
+                        td: ({ children }) => <td className="px-3 py-2 border-b border-slate-800/80 text-slate-300">{children}</td>,
+                        code: ({ inline, className, children, ...props }) =>
+                          inline ? (
+                            <code className="px-1.5 py-0.5 rounded bg-slate-900 text-pink-300 font-mono text-xs" {...props}>
+                              {children}
+                            </code>
+                          ) : (
+                            <pre className="bg-slate-950/90 border border-slate-700/80 rounded-xl p-3 overflow-x-auto my-2">
+                              <code className={`text-xs font-mono text-emerald-300 ${className || ''}`} {...props}>
+                                {children}
+                              </code>
+                            </pre>
+                          ),
+                        a: ({ href, children }) => (
+                          <a href={href} target="_blank" rel="noreferrer" className="text-indigo-400 underline hover:text-indigo-300">
+                            {children}
+                          </a>
+                        ),
+                      }}
+                    >
+                      {msg.content}
+                    </ReactMarkdown>
+                  </div>
+                )}
 
                 {/* Footer / Timestamp */}
                 <div className="mt-3 flex items-center justify-between text-[10px] text-slate-400 border-t border-slate-700/40 pt-2">

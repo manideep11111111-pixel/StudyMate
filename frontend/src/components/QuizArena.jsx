@@ -6,7 +6,7 @@ import {
   RefreshCwIcon, 
   PlayIcon 
 } from './Icons';
-import { generateQuiz, saveProgressData, getProgressData } from '../services/api';
+import { generateQuiz, submitQuizResult } from '../services/api';
 
 export default function QuizArena() {
   const [topic, setTopic] = useState('Computer Systems & Algorithms');
@@ -51,38 +51,25 @@ export default function QuizArena() {
 
   const handleFinishQuiz = async () => {
     setQuizFinished(true);
-    // Trigger celebratory confetti if available
     try {
       if (typeof window !== 'undefined' && window.confetti) {
         window.confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       }
     } catch (e) {}
 
-    // Update Progress Data
     try {
-      const progress = await getProgressData();
       let correctCount = 0;
       quiz.questions.forEach((q) => {
         if (selectedAnswers[q.id] === q.correctAnswer) correctCount++;
       });
       const pct = Math.round((correctCount / quiz.questions.length) * 100);
-
-      const updated = {
-        ...progress,
-        totalQuizzesTaken: (progress.totalQuizzesTaken || 0) + 1,
-        averageScore: Math.round(((progress.averageScore || 80) + pct) / 2),
-        recentActivities: [
-          {
-            id: Date.now(),
-            type: 'quiz',
-            title: `${quiz.topic} Quiz`,
-            score: `${pct}%`,
-            time: 'Just now'
-          },
-          ...(progress.recentActivities || []).slice(0, 5)
-        ]
-      };
-      saveProgressData(updated);
+      await submitQuizResult(
+        quiz.id || 'quiz_' + Date.now(),
+        pct,
+        correctCount,
+        quiz.questions.length,
+        quiz.topic
+      );
     } catch (e) {}
   };
 

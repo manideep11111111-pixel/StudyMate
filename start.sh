@@ -57,7 +57,7 @@ case "$MODE" in
     --all|*)
         echo "Starting StudyMate AI full platform..."
         echo "1. Launching AI microservice on port 8080..."
-        python3 -m uvicorn app.main:app --app-dir "$DIR/ai-service" --host 127.0.0.1 --port 8080 > /tmp/studymate-ai.log 2>&1 &
+        python3 -m uvicorn app.main:app --app-dir "$DIR/ai-service" --host 127.0.0.1 --port 8080 --reload > /tmp/studymate-ai.log 2>&1 &
         AI_PID=$!
         trap "echo 'Shutting down services...'; kill $AI_PID 2>/dev/null || true; exit" SIGINT SIGTERM EXIT
 

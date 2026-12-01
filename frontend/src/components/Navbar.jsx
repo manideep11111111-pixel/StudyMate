@@ -7,10 +7,20 @@ import {
   FileTextIcon, 
   CheckCircleIcon, 
   TrendingUpIcon, 
-  SettingsIcon 
+  SettingsIcon,
+  LogOutIcon,
+  UserIcon
 } from './Icons';
 
-export default function Navbar({ activeTab, setActiveTab, onOpenSettings, provider }) {
+export default function Navbar({
+  activeTab,
+  setActiveTab,
+  onOpenSettings,
+  onOpenProfile,
+  provider,
+  currentUser,
+  onLogout,
+}) {
   const navItems = [
     { id: 'chat', label: 'AI Study Assistant', icon: BotIcon, badge: 'Multi-Agent' },
     { id: 'documents', label: 'RAG Documents', icon: FileTextIcon, badge: 'Vector' },
@@ -70,8 +80,8 @@ export default function Navbar({ activeTab, setActiveTab, onOpenSettings, provid
         </nav>
 
         {/* Actions & Settings */}
-        <div className="flex items-center space-x-3">
-          <div className="hidden sm:flex items-center space-x-2 px-2.5 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 text-xs">
+        <div className="flex items-center space-x-2.5 sm:space-x-3">
+          <div className="hidden lg:flex items-center space-x-2 px-2.5 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 text-xs">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
             <span className="text-slate-300 font-mono text-[11px] capitalize">
               {provider === 'simulation' ? 'Simulated AI' : `${provider} Active`}
@@ -83,8 +93,43 @@ export default function Navbar({ activeTab, setActiveTab, onOpenSettings, provid
             className="p-2 rounded-lg bg-slate-800/80 border border-slate-700/80 text-slate-300 hover:text-white hover:bg-slate-700/80 transition-colors"
             title="Configure AI Models & Keys"
           >
-            <SettingsIcon className="w-5 h-5" />
+            <SettingsIcon className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
+
+          {/* Student Profile Pill */}
+          {currentUser && (
+            <div className="flex items-center space-x-2 pl-1 sm:pl-2 border-l border-slate-800">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="flex items-center space-x-2 rounded-xl p-1 pr-2 hover:bg-slate-800/70 transition-colors text-left"
+                title="Edit Profile & Change Password"
+              >
+                <div
+                  className={`w-8 h-8 rounded-xl bg-gradient-to-tr ${currentUser.avatarBg || 'from-indigo-600 to-purple-600'} flex items-center justify-center font-bold text-xs text-white shadow-md shadow-indigo-500/20`}
+                >
+                  {currentUser.initials || currentUser.name?.slice(0, 2).toUpperCase() || 'ST'}
+                </div>
+
+                <div className="hidden sm:block text-left">
+                  <div className="text-xs font-semibold text-slate-200 leading-tight flex items-center gap-1.5">
+                    <span className="truncate max-w-[110px]">{currentUser.name}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate max-w-[120px]">
+                    {currentUser.targetExam || 'Student'}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                onClick={onLogout}
+                className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 hover:border-red-500/40 transition-colors"
+                title="Log out"
+              >
+                <LogOutIcon className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

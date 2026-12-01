@@ -8,7 +8,12 @@ import {
   PauseIcon, 
   RefreshCwIcon 
 } from './Icons';
-import { generateStudyPlan } from '../services/api';
+import {
+  generateStudyPlan,
+  getLatestStudyPlan,
+  toggleStudyPlanTask,
+  logStudyActivity
+} from '../services/api';
 
 export default function StudyPlannerView() {
   const [subject, setSubject] = useState('Operating Systems & Concurrency');
@@ -28,11 +33,12 @@ export default function StudyPlannerView() {
       interval = setInterval(() => setPomodoroSeconds((s) => s - 1), 1000);
     } else if (pomodoroSeconds === 0) {
       setPomodoroRunning(false);
-      alert('⏰ Pomodoro session completed! Take a 5-minute restorative break.');
+      logStudyActivity('pomodoro', `Pomodoro Focus: ${subject}`, 25, 'Planner Agent');
+      alert('⏰ Pomodoro session completed! 25 minutes logged to your progress.');
       setPomodoroSeconds(25 * 60);
     }
     return () => clearInterval(interval);
-  }, [pomodoroRunning, pomodoroSeconds]);
+  }, [pomodoroRunning, pomodoroSeconds, subject]);
 
   const formatTimer = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -53,16 +59,48 @@ export default function StudyPlannerView() {
     }
   };
 
-  // Initial generation on first mount
+  // Load saved plan on mount, or generate a starter plan if none exists
   useEffect(() => {
-    handleGenerate();
+    let cancelled = false;
+    getLatestStudyPlan().then((savedPlan) => {
+      if (cancelled) return;
+      if (savedPlan) {
+        setCurrentPlan(savedPlan);
+        setSubject(savedPlan.subject || 'Operating Systems & Concurrency');
+        setExamDate(savedPlan.examDate || 'In 14 Days');
+        setAvailableHours(String(savedPlan.availableHours || '3.0'));
+      } else {
+        handleGenerate();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const toggleTask = (phaseIdx, taskIdx) => {
+  const toggleTask = async (phaseIdx, taskIdx) => {
     if (!currentPlan) return;
-    const updated = { ...currentPlan };
-    updated.phases[phaseIdx].tasks[taskIdx].completed = !updated.phases[phaseIdx].tasks[taskIdx].completed;
+    const targetTask = currentPlan.phases[phaseIdx].tasks[taskIdx];
+    const nextCompleted = !targetTask.completed;
+
+    const updated = {
+      ...currentPlan,
+      phases: currentPlan.phases.map((phase, pI) =>
+        pI === phaseIdx
+          ? {
+              ...phase,
+              tasks: phase.tasks.map((task, tI) =>
+                tI === taskIdx ? { ...task, completed: nextCompleted } : task
+              ),
+            }
+          : phase
+      ),
+    };
     setCurrentPlan(updated);
+
+    if (currentPlan.id) {
+      await toggleStudyPlanTask(currentPlan.id, targetTask.id, nextCompleted);
+    }
   };
 
   return (
