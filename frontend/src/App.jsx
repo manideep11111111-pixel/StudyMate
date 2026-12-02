@@ -10,6 +10,7 @@ import SettingsModal from './components/SettingsModal';
 import ProfileModal from './components/ProfileModal';
 import {
   getDocuments,
+  getServerLLMConfig,
   getStoredConfig,
   getCurrentUser,
   logoutUser,
@@ -24,8 +25,29 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [config, setConfig] = useState(getStoredConfig());
+  const [serverLLMConfig, setServerLLMConfig] = useState({
+    configured: false,
+    provider: 'Groq',
+    model: '',
+  });
   const [selectedDocId, setSelectedDocId] = useState('');
   const [pendingPrompt, setPendingPrompt] = useState('');
+
+  useEffect(() => {
+    getServerLLMConfig().then(setServerLLMConfig);
+  }, []);
+
+  const effectiveLLMStatus = {
+    configured: Boolean(config.apiKey || serverLLMConfig.configured),
+    provider: config.baseUrl
+      ? config.baseUrl.includes('groq.com')
+        ? 'Groq'
+        : config.baseUrl.includes('openai.com')
+        ? 'OpenAI'
+        : 'Custom LLM'
+      : serverLLMConfig.provider || 'OpenAI-Compatible',
+    model: config.model || serverLLMConfig.model || 'Not set',
+  };
 
   useEffect(() => {
     const onUnauthorized = () => {
@@ -105,7 +127,7 @@ export default function App() {
         setActiveTab={setActiveTab}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => setIsProfileOpen(true)}
-        provider={config.provider}
+        llmStatus={effectiveLLMStatus}
         currentUser={currentUser}
         onLogout={handleLogout}
       />

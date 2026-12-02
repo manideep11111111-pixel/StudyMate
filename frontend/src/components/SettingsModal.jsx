@@ -1,10 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { SettingsIcon, SparklesIcon, CheckCircleIcon } from './Icons';
-import { getStoredConfig, saveConfig } from '../services/api';
+import {
+  clearStoredConfig,
+  getServerLLMConfig,
+  getStoredConfig,
+  saveConfig,
+} from '../services/api';
 
 export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
   const [config, setConfig] = useState(getStoredConfig());
+  const [serverConfig, setServerConfig] = useState(null);
   const [savedMessage, setSavedMessage] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setConfig(getStoredConfig());
+    getServerLLMConfig().then(setServerConfig);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -14,9 +26,15 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
     setSavedMessage(true);
     setTimeout(() => {
       setSavedMessage(false);
-      onConfigSaved?.(config);
+      onConfigSaved?.(getStoredConfig());
       onClose();
-    }, 600);
+    }, 500);
+  };
+
+  const handleReset = () => {
+    const cleared = clearStoredConfig();
+    setConfig(cleared);
+    onConfigSaved?.(cleared);
   };
 
   return (
@@ -28,8 +46,8 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
               <SettingsIcon className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-100">AI Platform Settings</h2>
-              <p className="text-xs text-slate-400">Configure LLM providers and agent parameters</p>
+              <h2 className="text-base font-bold text-slate-100">OpenAI-Compatible LLM Settings</h2>
+              <p className="text-xs text-slate-400">Configured via backend .env (with optional overrides)</p>
             </div>
           </div>
           <button
@@ -40,96 +58,105 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
           </button>
         </div>
 
+        {/* Backend .env Status */}
+        <div
+          className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
+            serverConfig?.configured
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}
+        >
+          <div className="font-semibold flex items-center justify-between">
+            <span>
+              Backend <code>.env</code> Status:{' '}
+              {serverConfig?.configured ? 'Configured & Active' : 'API Key Missing'}
+            </span>
+            {serverConfig?.provider && (
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-900/70 border border-slate-700">
+                {serverConfig.provider}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-slate-300 space-y-0.5 font-mono">
+            <div>Base URL: {serverConfig?.baseUrl || 'Not set'}</div>
+            <div>Model: {serverConfig?.model || 'Not set'}</div>
+          </div>
+          {!serverConfig?.configured && (
+            <p className="text-[11px] text-amber-300 pt-1">
+              Set <code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>, and <code>LLM_MODEL</code> in{' '}
+              <code>.env</code> (e.g. Groq) or enter an override below.
+            </p>
+          )}
+        </div>
+
         <form onSubmit={handleSave} className="space-y-4 text-xs">
-          {/* Provider Selection */}
           <div>
-            <label className="block text-slate-300 font-semibold mb-1.5">Intelligence Provider</label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'simulation', name: 'Simulator', desc: 'Zero API Key needed' },
-                { id: 'gemini', name: 'Google Gemini', desc: 'gemini-1.5/2.0' },
-                { id: 'openai', name: 'OpenAI', desc: 'gpt-4o/mini' },
-              ].map((p) => (
-                <button
-                  type="button"
-                  key={p.id}
-                  onClick={() => setConfig({ ...config, provider: p.id })}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    config.provider === p.id
-                      ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
-                      : 'bg-slate-800/60 border-slate-700 text-slate-400 hover:border-slate-600'
-                  }`}
-                >
-                  <div className="font-bold text-slate-100">{p.name}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">{p.desc}</div>
-                </button>
-              ))}
-            </div>
+            <label className="block text-slate-300 font-medium mb-1">
+              Optional Base URL Override
+            </label>
+            <input
+              type="url"
+              placeholder={serverConfig?.baseUrl || 'https://api.groq.com/openai/v1'}
+              value={config.baseUrl}
+              onChange={(e) => setConfig({ ...config, baseUrl: e.target.value })}
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+            />
           </div>
 
-          {/* Gemini API Key */}
-          {config.provider === 'gemini' && (
-            <div className="space-y-1">
-              <label className="block text-slate-300 font-medium">Google Gemini API Key</label>
-              <input
-                type="password"
-                placeholder="AIzaSy..."
-                value={config.geminiKey}
-                onChange={(e) => setConfig({ ...config, geminiKey: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-              />
-              <span className="text-[10px] text-slate-400">
-                Obtain a free key from <a href="https://aistudio.google.com" target="_blank" rel="noreferrer" className="text-indigo-400 underline">Google AI Studio</a>.
-              </span>
-            </div>
-          )}
-
-          {/* OpenAI API Key */}
-          {config.provider === 'openai' && (
-            <div className="space-y-1">
-              <label className="block text-slate-300 font-medium">OpenAI API Key</label>
-              <input
-                type="password"
-                placeholder="sk-..."
-                value={config.openaiKey}
-                onChange={(e) => setConfig({ ...config, openaiKey: e.target.value })}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          )}
-
-          {/* Model Selection */}
           <div>
-            <label className="block text-slate-300 font-medium mb-1">Target Model Architecture</label>
-            <select
+            <label className="block text-slate-300 font-medium mb-1">
+              Optional API Key Override
+            </label>
+            <input
+              type="password"
+              placeholder="Leave blank to use .env LLM_API_KEY"
+              value={config.apiKey}
+              onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-slate-300 font-medium mb-1">
+              Optional Model Override
+            </label>
+            <input
+              type="text"
+              placeholder={serverConfig?.model || 'llama-3.3-70b-versatile'}
               value={config.model}
               onChange={(e) => setConfig({ ...config, model: e.target.value })}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Recommended fast & accurate)</option>
-              <option value="gemini-2.0-flash">Gemini 2.0 Flash (Next-gen reasoning)</option>
-              <option value="gemini-1.5-flash">Gemini 1.5 Flash (Legacy)</option>
-              <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep complex analysis)</option>
-              <option value="gpt-4o-mini">OpenAI GPT-4o-mini</option>
-              <option value="gpt-4o">OpenAI GPT-4o</option>
-            </select>
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+            />
           </div>
 
-          <div className="pt-2 flex items-center justify-end space-x-3">
+          <div className="pt-2 flex items-center justify-between">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+              onClick={handleReset}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
             >
-              Cancel
+              Use .env Defaults
             </button>
-            <button
-              type="submit"
-              className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-90 text-white text-xs font-semibold shadow-md shadow-indigo-500/20 flex items-center space-x-1.5"
-            >
-              {savedMessage ? <CheckCircleIcon className="w-4 h-4 text-emerald-300" /> : <SparklesIcon className="w-4 h-4" />}
-              <span>{savedMessage ? 'Settings Saved!' : 'Apply Configuration'}</span>
-            </button>
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-90 text-white text-xs font-semibold shadow-md shadow-indigo-500/20 flex items-center space-x-1.5"
+              >
+                {savedMessage ? (
+                  <CheckCircleIcon className="w-4 h-4 text-emerald-300" />
+                ) : (
+                  <SparklesIcon className="w-4 h-4" />
+                )}
+                <span>{savedMessage ? 'Saved!' : 'Save Overrides'}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -12,10 +12,21 @@ import { getProgressData } from '../services/api';
 
 export default function ProgressDashboard({ onAskTutorForWeakness }) {
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    getProgressData().then(setData);
+    getProgressData()
+      .then(setData)
+      .catch((err) => setError(err?.message || 'Unable to load learning analytics.'));
   }, []);
+
+  if (error) {
+    return (
+      <div className="max-w-3xl mx-auto p-8 text-center text-red-300 text-sm">
+        {error}
+      </div>
+    );
+  }
 
   if (!data) {
     return (
@@ -24,6 +35,11 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
       </div>
     );
   }
+
+  const weakestSubject =
+    data.subjectMastery && data.subjectMastery.length > 0
+      ? [...data.subjectMastery].sort((a, b) => a.mastery - b.mastery)[0]
+      : null;
 
   return (
     <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
@@ -102,7 +118,12 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
           </div>
 
           <div className="space-y-4">
-            {data.subjectMastery.map((subj, idx) => (
+            {data.subjectMastery.length === 0 ? (
+              <div className="p-6 rounded-xl bg-slate-900/60 border border-dashed border-slate-800 text-center text-xs text-slate-400">
+                No subject mastery data recorded yet. Complete a quiz in Quiz Arena or generate a Study Plan to track progress.
+              </div>
+            ) : (
+              data.subjectMastery.map((subj, idx) => (
               <div key={idx} className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-200">{subj.subject}</span>
@@ -141,7 +162,8 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
                   </div>
                 )}
               </div>
-            ))}
+            ))
+            )}
           </div>
         </div>
 
@@ -153,16 +175,30 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
               <LightbulbIcon className="w-5 h-5" />
               <h3 className="text-sm font-bold">Recommendation Agent</h3>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Based on your quiz performance in Operating Systems, practicing <strong>Banker’s Deadlock Avoidance algorithm</strong> is estimated to boost your upcoming exam score by +12%.
-            </p>
-            <button
-              onClick={() => onAskTutorForWeakness('Operating Systems', "Banker's Algorithm & Resource Allocation Graph")}
-              className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shadow-md shadow-cyan-500/20 transition-all flex items-center justify-center space-x-2"
-            >
-              <BotIcon className="w-4 h-4" />
-              <span>Launch Tutor Explanation</span>
-            </button>
+            {weakestSubject ? (
+              <>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Based on your recorded metrics, <strong>{weakestSubject.subject}</strong> currently stands at{' '}
+                  <strong>{weakestSubject.mastery}%</strong> mastery. Ask the Tutor Agent for a targeted review.
+                </p>
+                <button
+                  onClick={() =>
+                    onAskTutorForWeakness(
+                      weakestSubject.subject,
+                      weakestSubject.weakTopics?.[0] || 'Core Concepts'
+                    )
+                  }
+                  className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shadow-md shadow-cyan-500/20 transition-all flex items-center justify-center space-x-2"
+                >
+                  <BotIcon className="w-4 h-4" />
+                  <span>Launch Tutor Explanation</span>
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Take a quiz in <strong>Quiz Arena</strong> or start a chat with the <strong>AI Study Assistant</strong> to unlock personalized recommendations based on your real performance.
+              </p>
+            )}
           </div>
 
           {/* Recent Activity Log */}
@@ -171,19 +207,25 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
               Recent Learning Stream
             </h3>
             <div className="space-y-2 text-xs">
-              {(data.recentActivities || []).map((act) => (
-                <div key={act.id} className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between">
-                  <div>
-                    <div className="font-medium text-slate-200">{act.title}</div>
-                    <div className="text-[10px] text-slate-400">{act.time}</div>
-                  </div>
-                  {act.score && (
-                    <span className="font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                      {act.score}
-                    </span>
-                  )}
+              {(data.recentActivities || []).length === 0 ? (
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-slate-400 text-center">
+                  No recent learning activity yet.
                 </div>
-              ))}
+              ) : (
+                data.recentActivities.map((act) => (
+                  <div key={act.id} className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between">
+                    <div>
+                      <div className="font-medium text-slate-200">{act.title}</div>
+                      <div className="text-[10px] text-slate-400">{act.time}</div>
+                    </div>
+                    {act.score && (
+                      <span className="font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                        {act.score}
+                      </span>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

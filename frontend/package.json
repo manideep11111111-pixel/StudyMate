@@ -7,8 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "ai-service": "cd ../ai-service && python3 -m uvicorn app.main:app --port 8080 --reload",
-    "backend": "cd ../backend && ./mvnw spring-boot:run"
+    "backend": "cd ../backend && python3 -m uvicorn app.main:app --port 8080 --reload"
   },
   "dependencies": {
     "canvas-confetti": "^1.9.2",

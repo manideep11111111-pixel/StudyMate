@@ -5,8 +5,6 @@ frontend/node_modules/
 # Production build outputs
 dist/
 frontend/dist/
-target/
-backend/target/
 build/
 
 # Python
@@ -19,9 +17,9 @@ env/
 venv/
 ENV/
 .venv/
-ai-service/__pycache__/
-ai-service/app/__pycache__/
-ai-service/data/
+backend/__pycache__/
+backend/app/__pycache__/
+backend/data/
 *.db
 *.sqlite*
 

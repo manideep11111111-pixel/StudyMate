@@ -167,7 +167,7 @@ def init_db() -> None:
                     _now_iso(),
                 ),
             )
-            _ensure_user_stats(conn, "usr_guest_demo", default_streak=6, default_hours=26.5)
+            _ensure_user_stats(conn, "usr_guest_demo", default_streak=1, default_hours=0.0)
 
 
 def _ensure_user_stats(
@@ -838,60 +838,46 @@ def get_progress(user_id: str) -> Dict[str, Any]:
             (user_id,),
         ).fetchall()
 
-        is_demo_baseline = user_id == "usr_guest_demo" and len(quiz_rows) == 0
-        total_quizzes = 14 if is_demo_baseline else len(quiz_rows)
-        if quiz_rows:
-            avg_score = round(sum(r["student_score"] for r in quiz_rows) / len(quiz_rows))
-        elif is_demo_baseline:
-            avg_score = 84
-        else:
-            avg_score = 0
+        plan_rows = conn.execute(
+            "SELECT DISTINCT subject FROM study_plans WHERE user_id = ? ORDER BY rowid DESC LIMIT 6",
+            (user_id,),
+        ).fetchall()
 
-        # Build subject mastery from baseline + submitted quizzes
-        subject_mastery = [
-            {
-                "subject": "Data Structures & Algorithms",
-                "mastery": 88 if is_demo_baseline else 50,
-                "weakTopics": ["Red-Black Trees", "Dynamic Programming"],
-            },
-            {
-                "subject": "Operating Systems",
-                "mastery": 74 if is_demo_baseline else 50,
-                "weakTopics": ["Page Replacement", "Deadlock Detection"],
-            },
-            {
-                "subject": "Computer Networks",
-                "mastery": 92 if is_demo_baseline else 50,
-                "weakTopics": ["Subnet Masking"],
-            },
-            {
-                "subject": "Database Management Systems",
-                "mastery": 81 if is_demo_baseline else 50,
-                "weakTopics": ["B+ Trees", "Isolation Levels"],
-            },
-        ]
+        total_quizzes = len(quiz_rows)
+        avg_score = (
+            round(sum(r["student_score"] for r in quiz_rows) / total_quizzes)
+            if total_quizzes
+            else 0
+        )
 
-        # Incorporate real submitted quiz topics into subjectMastery
+        # Build subject mastery from real submitted quizzes and active study plans
         topic_scores: Dict[str, List[int]] = {}
         for qr in quiz_rows:
             topic_scores.setdefault(qr["topic"], []).append(qr["student_score"])
+
+        subject_mastery: List[Dict[str, Any]] = []
         for topic, scores in topic_scores.items():
             topic_avg = round(sum(scores) / len(scores))
-            matched = False
-            for subj in subject_mastery:
-                if subj["subject"].lower() in topic.lower() or topic.lower() in subj["subject"].lower():
-                    subj["mastery"] = topic_avg
-                    matched = True
-                    break
-            if not matched:
-                subject_mastery.insert(
-                    0,
+            subject_mastery.append(
+                {
+                    "subject": topic,
+                    "mastery": topic_avg,
+                    "weakTopics": [f"{topic} Practice"] if topic_avg < 80 else [],
+                }
+            )
+
+        existing_subjects = {s["subject"].lower() for s in subject_mastery}
+        for pr in plan_rows:
+            subj = pr["subject"]
+            if subj.lower() not in existing_subjects:
+                subject_mastery.append(
                     {
-                        "subject": topic,
-                        "mastery": topic_avg,
-                        "weakTopics": [f"{topic} Practice"] if topic_avg < 80 else [],
-                    },
+                        "subject": subj,
+                        "mastery": 0,
+                        "weakTopics": [f"{subj} Quiz"],
+                    }
                 )
+                existing_subjects.add(subj.lower())
 
         recent_activities = [
             {
@@ -904,30 +890,6 @@ def get_progress(user_id: str) -> Dict[str, Any]:
             }
             for r in act_rows
         ]
-        if not recent_activities and is_demo_baseline:
-            recent_activities = [
-                {
-                    "id": 1,
-                    "type": "quiz",
-                    "title": "OS Deadlocks & Scheduling Quiz",
-                    "score": "80%",
-                    "time": "2 hours ago",
-                },
-                {
-                    "id": 2,
-                    "type": "chat",
-                    "title": "Tutor Session: Dijkstra Algorithm",
-                    "agent": "Tutor Agent",
-                    "time": "Yesterday",
-                },
-                {
-                    "id": 3,
-                    "type": "document",
-                    "title": "RAG Summary: Lecture 8 Notes",
-                    "agent": "PDF/RAG Agent",
-                    "time": "2 days ago",
-                },
-            ]
 
         return {
             "streakDays": stats["streak_days"],

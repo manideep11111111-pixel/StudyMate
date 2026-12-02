@@ -176,8 +176,9 @@ export default function CoordinatorChat({
           id: 'err_' + Date.now(),
           role: 'assistant',
           agent: 'COORDINATOR',
-          delegatedTo: 'TUTOR',
-          content: 'Sorry, I encountered an issue processing your request. Please try again or check your settings.',
+          delegatedTo: 'COORDINATOR',
+          delegationReason: 'LLM API Request Failed',
+          content: `**Unable to generate an answer**\n\n${err?.message || 'Please check your .env LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL configuration or open Settings.'}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         }
       ]);

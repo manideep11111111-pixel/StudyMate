@@ -17,7 +17,7 @@ export default defineConfig({
             if (res.writeHead && !res.headersSent) {
               res.writeHead(503, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({
-                error: 'Backend service offline on port 8080. Client simulator active.',
+                error: 'Python FastAPI backend offline on port 8080. Start it with ./start.sh --backend',
                 code: 'ECONNREFUSED'
               }));
             }

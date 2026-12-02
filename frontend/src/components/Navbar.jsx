@@ -17,7 +17,7 @@ export default function Navbar({
   setActiveTab,
   onOpenSettings,
   onOpenProfile,
-  provider,
+  llmStatus,
   currentUser,
   onLogout,
 }) {
@@ -81,12 +81,23 @@ export default function Navbar({
 
         {/* Actions & Settings */}
         <div className="flex items-center space-x-2.5 sm:space-x-3">
-          <div className="hidden lg:flex items-center space-x-2 px-2.5 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 text-xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-            <span className="text-slate-300 font-mono text-[11px] capitalize">
-              {provider === 'simulation' ? 'Simulated AI' : `${provider} Active`}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="hidden lg:flex items-center space-x-2 px-2.5 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 hover:border-slate-600 text-xs transition-colors"
+            title="View LLM configuration"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                llmStatus?.configured ? 'bg-emerald-400 animate-ping' : 'bg-amber-400'
+              }`}
+            ></span>
+            <span className="text-slate-300 font-mono text-[11px] max-w-[200px] truncate">
+              {llmStatus?.configured
+                ? `${llmStatus.provider} • ${llmStatus.model}`
+                : 'LLM Key Needed (.env)'}
             </span>
-          </div>
+          </button>
 
           <button
             onClick={onOpenSettings}

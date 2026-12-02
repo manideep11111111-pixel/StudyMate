@@ -21,6 +21,7 @@ export default function StudyPlannerView() {
   const [availableHours, setAvailableHours] = useState('3.0');
   const [topics, setTopics] = useState('Threads & Mutexes, Virtual Memory & TLB, Deadlocks & Banker Algorithm, File Systems');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [currentPlan, setCurrentPlan] = useState(null);
 
   // Pomodoro Focus Timer State
@@ -49,17 +50,18 @@ export default function StudyPlannerView() {
   const handleGenerate = async (e) => {
     e?.preventDefault();
     setLoading(true);
+    setError('');
     try {
       const plan = await generateStudyPlan(subject, examDate, availableHours, topics);
       setCurrentPlan(plan);
     } catch (err) {
-      alert('Failed to generate study timetable');
+      setError(err?.message || 'Failed to generate study timetable via LLM API.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Load saved plan on mount, or generate a starter plan if none exists
+  // Load saved plan on mount if one exists
   useEffect(() => {
     let cancelled = false;
     getLatestStudyPlan().then((savedPlan) => {
@@ -69,8 +71,6 @@ export default function StudyPlannerView() {
         setSubject(savedPlan.subject || 'Operating Systems & Concurrency');
         setExamDate(savedPlan.examDate || 'In 14 Days');
         setAvailableHours(String(savedPlan.availableHours || '3.0'));
-      } else {
-        handleGenerate();
       }
     });
     return () => {
@@ -157,6 +157,11 @@ export default function StudyPlannerView() {
           </div>
 
           <form onSubmit={handleGenerate} className="space-y-3.5 text-xs">
+            {error && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+                {error}
+              </div>
+            )}
             <div>
               <label className="block text-slate-400 mb-1 font-medium">Subject / Course Name</label>
               <input
@@ -274,7 +279,10 @@ export default function StudyPlannerView() {
           ) : (
             <div className="p-12 text-center bg-slate-800/20 border border-dashed border-slate-800 rounded-2xl">
               <CalendarIcon className="w-12 h-12 text-slate-600 mx-auto mb-2" />
-              <p className="text-sm text-slate-400">Loading your customized study schedule...</p>
+              <p className="text-sm text-slate-300 font-medium">No study schedule generated yet</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Configure your subject and exam window on the left, then click Generate Adaptive Schedule.
+              </p>
             </div>
           )}
         </div>

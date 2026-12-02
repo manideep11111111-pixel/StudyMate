@@ -13,6 +13,7 @@ export default function QuizArena() {
   const [difficulty, setDifficulty] = useState('medium');
   const [numQuestions, setNumQuestions] = useState(5);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [quiz, setQuiz] = useState(null);
 
   // Quiz Execution State
@@ -24,6 +25,7 @@ export default function QuizArena() {
   const handleStartQuiz = async (e) => {
     e?.preventDefault();
     setLoading(true);
+    setError('');
     setQuizFinished(false);
     setCurrentIdx(0);
     setSelectedAnswers({});
@@ -33,7 +35,7 @@ export default function QuizArena() {
       const generated = await generateQuiz(topic, numQuestions, difficulty);
       setQuiz(generated);
     } catch (err) {
-      alert('Failed to generate quiz');
+      setError(err?.message || 'Failed to generate quiz from the LLM API.');
     } finally {
       setLoading(false);
     }
@@ -122,6 +124,11 @@ export default function QuizArena() {
           </div>
 
           <form onSubmit={handleStartQuiz} className="space-y-4 text-xs">
+            {error && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+                {error}
+              </div>
+            )}
             <div>
               <label className="block text-slate-300 mb-1 font-medium">Topic or Conceptual Focus</label>
               <input

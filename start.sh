@@ -15,51 +15,77 @@ echo ""
 
 MODE="${1:---all}"
 
+ensure_env() {
+    if [ ! -f "$DIR/.env" ] && [ -f "$DIR/.env.example" ]; then
+        cp "$DIR/.env.example" "$DIR/.env"
+        echo "⚠️  Created .env from .env.example. Set LLM_API_KEY in .env before chatting."
+    elif [ -f "$DIR/.env" ]; then
+        if grep -qE '^LLM_API_KEY=[[:space:]]*$' "$DIR/.env"; then
+            echo "⚠️  Warning: LLM_API_KEY is empty in .env. Set your Groq/OpenAI-compatible key."
+        fi
+    fi
+}
+
+ensure_backend_deps() {
+    if ! python3 -c "import fastapi, uvicorn, pypdf" >/dev/null 2>&1; then
+        echo "Installing Python FastAPI backend dependencies..."
+        python3 -m pip install -r "$DIR/backend/requirements.txt" || true
+    fi
+}
+
+ensure_frontend_deps() {
+    if [ ! -d "$DIR/frontend/node_modules" ]; then
+        echo "Installing frontend dependencies..."
+        (cd "$DIR/frontend" && npm install)
+    fi
+}
+
+stop_servers() {
+    echo "🛑 Stopping any running StudyMate servers on ports 8080 and 5173..."
+    PIDS=$(lsof -t -nP -iTCP:8080 -iTCP:5173 -sTCP:LISTEN 2>/dev/null || true)
+    if [ -n "$PIDS" ]; then
+        echo "$PIDS" | xargs kill 2>/dev/null || true
+        sleep 1
+        echo "Stopped PIDs: $PIDS"
+    else
+        echo "No running listeners found on ports 8080 or 5173."
+    fi
+}
+
 start_frontend() {
+    ensure_frontend_deps
     echo "🚀 Starting React + Tailwind CSS Web Frontend on http://localhost:5173..."
     cd "$DIR/frontend"
     npm run dev
 }
 
-start_ai_service() {
-    echo "🧠 Starting Python/FastAPI AI Microservice on http://localhost:8080..."
-    cd "$DIR/ai-service"
-    if ! command -v uvicorn >/dev/null 2>&1; then
-        echo "Installing FastAPI microservice dependencies..."
-        python3 -m pip install -r requirements.txt || true
-    fi
+start_backend() {
+    ensure_env
+    ensure_backend_deps
+    echo "🐍 Starting Python FastAPI Backend on http://localhost:8080..."
+    cd "$DIR/backend"
     python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
 }
 
-start_backend() {
-    echo "☕ Starting Spring Boot Backend on http://localhost:8080..."
-    cd "$DIR/backend"
-    if ! command -v java >/dev/null 2>&1; then
-        echo "⚠️ Java 17+ runtime not detected on system."
-        echo "Tip: Install OpenJDK via Homebrew: brew install openjdk@17"
-        echo "Falling back to Python FastAPI AI service..."
-        start_ai_service
-        return
-    fi
-    ./mvnw spring-boot:run
-}
-
 case "$MODE" in
+    --stop)
+        stop_servers
+        ;;
     --frontend)
         start_frontend
         ;;
     --backend)
         start_backend
         ;;
-    --ai-service)
-        start_ai_service
-        ;;
     --all|*)
+        ensure_env
+        ensure_backend_deps
+        ensure_frontend_deps
         echo "Starting StudyMate AI full platform..."
-        echo "1. Launching AI microservice on port 8080..."
-        python3 -m uvicorn app.main:app --app-dir "$DIR/ai-service" --host 127.0.0.1 --port 8080 --reload > /tmp/studymate-ai.log 2>&1 &
-        AI_PID=$!
-        trap "echo 'Shutting down services...'; kill $AI_PID 2>/dev/null || true; exit" SIGINT SIGTERM EXIT
+        echo "1. Launching Python FastAPI backend on port 8080..."
+        python3 -m uvicorn app.main:app --app-dir "$DIR/backend" --host 127.0.0.1 --port 8080 --reload > /tmp/studymate-backend.log 2>&1 &
+        BACKEND_PID=$!
+        trap "echo 'Shutting down services...'; pkill -P $BACKEND_PID 2>/dev/null || true; kill $BACKEND_PID 2>/dev/null || true; exit" SIGINT SIGTERM EXIT
 
         echo "2. Launching React Web Application on port 5173..."
         cd "$DIR/frontend"
