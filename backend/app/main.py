@@ -20,12 +20,15 @@ llm.load_env_files()
 async def lifespan(_app: FastAPI):
     llm.load_env_files()
     db.init_db()
-    yield
+    try:
+        yield
+    finally:
+        db.close_pool()
 
 
 app = FastAPI(
     title="StudyMate AI - Multi-Agent & RAG Backend",
-    description="Unified Python/FastAPI backend for StudyMate AI with OpenAI-compatible LLM orchestration, SQLite persistence, and RAG",
+    description="Unified Python/FastAPI backend for StudyMate AI with OpenAI-compatible LLM orchestration, Neon Lakebase Postgres persistence, and RAG",
     version="2.0.0",
     lifespan=lifespan,
 )
@@ -509,7 +512,7 @@ def health():
     return {
         "status": "ok",
         "service": "StudyMate AI Backend (Python/FastAPI)",
-        "database": "SQLite",
+        "database": db.get_db_backend_label(),
         "indexed_documents": len(docs),
         "llmConfigured": cfg.is_configured,
         "llmProvider": cfg.provider_label,

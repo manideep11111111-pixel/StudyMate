@@ -27,7 +27,7 @@ ensure_env() {
 }
 
 ensure_backend_deps() {
-    if ! python3 -c "import fastapi, uvicorn, pypdf" >/dev/null 2>&1; then
+    if ! python3 -c "import fastapi, uvicorn, pypdf, psycopg, psycopg_pool" >/dev/null 2>&1; then
         echo "Installing Python FastAPI backend dependencies..."
         python3 -m pip install -r "$DIR/backend/requirements.txt" || true
     fi

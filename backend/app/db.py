@@ -5,20 +5,148 @@ import hmac
 import hashlib
 import sqlite3
 import datetime
-from typing import Any, Dict, List, Optional
+import threading
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, "data", "studymate.db")
 DB_PATH = os.getenv("STUDYMATE_DB_PATH", DEFAULT_DB_PATH)
 
+_pg_pool = None
+_pg_pool_dsn: Optional[str] = None
+_pg_pool_lock = threading.Lock()
 
-def get_connection() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+
+def _get_sqlite_path() -> str:
+    return os.getenv("STUDYMATE_DB_PATH", "").strip() or DEFAULT_DB_PATH
+
+
+def _get_pooled_url() -> str:
+    return (
+        os.getenv("DATABASE_URL", "").strip()
+        or os.getenv("DATABASE_URL_UNPOOLED", "").strip()
+    )
+
+
+def _get_direct_url() -> str:
+    return (
+        os.getenv("DATABASE_URL_UNPOOLED", "").strip()
+        or os.getenv("DATABASE_URL", "").strip()
+    )
+
+
+def _is_postgres() -> bool:
+    if os.getenv("STUDYMATE_DB_PATH", "").strip():
+        return False
+    return bool(_get_pooled_url())
+
+
+def get_db_backend_label() -> str:
+    return "PostgreSQL (Neon)" if _is_postgres() else "SQLite"
+
+
+def _order_column(conn: "_DBConn") -> str:
+    return "seq" if conn.is_pg else "rowid"
+
+
+def _require_psycopg():
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+    except ImportError as exc:
+        raise RuntimeError(
+            "PostgreSQL driver 'psycopg[binary,pool]' is required when DATABASE_URL is set. "
+            "Install it with: pip install 'psycopg[binary,pool]>=3.2.0'"
+        ) from exc
+    return psycopg, dict_row, ConnectionPool
+
+
+def _get_pool():
+    global _pg_pool, _pg_pool_dsn
+    dsn = _get_pooled_url()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL is not configured.")
+    with _pg_pool_lock:
+        if _pg_pool is not None and _pg_pool_dsn == dsn:
+            return _pg_pool
+        if _pg_pool is not None:
+            _pg_pool.close()
+            _pg_pool = None
+        _, dict_row, ConnectionPool = _require_psycopg()
+        _pg_pool = ConnectionPool(
+            conninfo=dsn,
+            min_size=1,
+            max_size=10,
+            open=True,
+            check=ConnectionPool.check_connection,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None},
+        )
+        _pg_pool_dsn = dsn
+        return _pg_pool
+
+
+def close_pool() -> None:
+    """Close the Postgres connection pool cleanly on application shutdown."""
+    global _pg_pool, _pg_pool_dsn
+    with _pg_pool_lock:
+        if _pg_pool is not None:
+            _pg_pool.close()
+            _pg_pool = None
+            _pg_pool_dsn = None
+
+
+class _DBConn:
+    """Thin adapter normalizing placeholders and row handling across Postgres and SQLite."""
+
+    def __init__(self, raw_conn: Any, is_pg: bool):
+        self._conn = raw_conn
+        self.is_pg = is_pg
+
+    def execute(self, sql: str, params: Tuple[Any, ...] = ()) -> Any:
+        if self.is_pg:
+            sql = sql.replace("?", "%s")
+        return self._conn.execute(sql, params)
+
+
+@contextmanager
+def get_connection() -> Iterator[_DBConn]:
+    if _is_postgres():
+        pool = _get_pool()
+        with pool.connection() as conn:
+            with conn.transaction():
+                yield _DBConn(conn, is_pg=True)
+        return
+
+    db_path = _get_sqlite_path()
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
-    return conn
+    try:
+        with conn:
+            yield _DBConn(conn, is_pg=False)
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _get_migration_connection() -> Iterator[_DBConn]:
+    """Use direct (unpooled) connection for Postgres DDL/migrations per Neon best practices."""
+    if _is_postgres():
+        psycopg, dict_row, _ = _require_psycopg()
+        direct_dsn = _get_direct_url()
+        with psycopg.connect(
+            direct_dsn, row_factory=dict_row, prepare_threshold=None
+        ) as conn:
+            with conn.transaction():
+                yield _DBConn(conn, is_pg=True)
+        return
+
+    with get_connection() as conn:
+        yield conn
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> str:
@@ -46,8 +174,16 @@ def _today_str() -> str:
 
 
 def init_db() -> None:
-    with get_connection() as conn:
-        conn.executescript(
+    with _get_migration_connection() as conn:
+        float_type = "DOUBLE PRECISION" if conn.is_pg else "REAL"
+        seq_col = "seq BIGSERIAL, " if conn.is_pg else ""
+        activity_id_col = (
+            "id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"
+            if conn.is_pg
+            else "id INTEGER PRIMARY KEY AUTOINCREMENT"
+        )
+
+        statements = [
             """
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
@@ -59,22 +195,24 @@ def init_db() -> None:
                 initials TEXT NOT NULL,
                 avatar_bg TEXT NOT NULL DEFAULT 'from-indigo-600 to-purple-600',
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
+                {seq_col}user_id TEXT NOT NULL,
                 name TEXT NOT NULL,
                 size TEXT NOT NULL,
                 chunks_count INTEGER NOT NULL,
                 chunks_json TEXT NOT NULL,
                 embeddings_json TEXT,
                 uploaded_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
+                {seq_col}user_id TEXT NOT NULL,
                 role TEXT NOT NULL,
                 agent TEXT,
                 delegated_to TEXT,
@@ -84,11 +222,12 @@ def init_db() -> None:
                 document_id TEXT,
                 timestamp TEXT NOT NULL,
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS quizzes (
                 id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
+                {seq_col}user_id TEXT NOT NULL,
                 topic TEXT NOT NULL,
                 difficulty TEXT NOT NULL,
                 questions_json TEXT NOT NULL,
@@ -97,53 +236,63 @@ def init_db() -> None:
                 total_count INTEGER,
                 created_at TEXT NOT NULL,
                 submitted_at TEXT
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS study_plans (
                 id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
+                {seq_col}user_id TEXT NOT NULL,
                 subject TEXT NOT NULL,
                 exam_date TEXT NOT NULL,
-                available_hours REAL NOT NULL,
+                available_hours {float_type} NOT NULL,
                 status TEXT NOT NULL DEFAULT 'ACTIVE',
                 phases_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS activities (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                {activity_id_col},
                 user_id TEXT NOT NULL,
                 type TEXT NOT NULL,
                 title TEXT NOT NULL,
                 score TEXT,
                 agent TEXT,
-                duration_minutes REAL DEFAULT 0,
+                duration_minutes {float_type} DEFAULT 0,
                 created_at TEXT NOT NULL
-            );
-
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS user_stats (
                 user_id TEXT PRIMARY KEY,
                 streak_days INTEGER NOT NULL DEFAULT 1,
-                study_hours_completed REAL NOT NULL DEFAULT 0,
+                study_hours_completed {float_type} NOT NULL DEFAULT 0,
                 last_active_date TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_docs_user ON documents(user_id);
-            CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, created_at);
-            CREATE INDEX IF NOT EXISTS idx_quizzes_user ON quizzes(user_id, created_at);
-            CREATE INDEX IF NOT EXISTS idx_plans_user ON study_plans(user_id, created_at);
-            CREATE INDEX IF NOT EXISTS idx_activities_user ON activities(user_id, created_at);
-            """
-        )
-
-        # Migrate existing documents table if embeddings_json column is missing
-        cols = [
-            r["name"]
-            for r in conn.execute("PRAGMA table_info(documents)").fetchall()
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_docs_user ON documents(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_quizzes_user ON quizzes(user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_plans_user ON study_plans(user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_activities_user ON activities(user_id, created_at)",
         ]
-        if "embeddings_json" not in cols:
-            conn.execute("ALTER TABLE documents ADD COLUMN embeddings_json TEXT")
+
+        for stmt in statements:
+            conn.execute(stmt)
+
+        if conn.is_pg:
+            conn.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS embeddings_json TEXT")
+            for tbl in ("documents", "chat_messages", "quizzes", "study_plans"):
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS seq BIGSERIAL")
+        else:
+            # Migrate existing SQLite documents table if embeddings_json column is missing
+            cols = [
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(documents)").fetchall()
+            ]
+            if "embeddings_json" not in cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN embeddings_json TEXT")
 
         # Seed default demo student account if absent
         demo = conn.execute(
@@ -154,6 +303,7 @@ def init_db() -> None:
                 """
                 INSERT INTO users (id, name, email, password_hash, target_exam, role, initials, avatar_bg, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
                 """,
                 (
                     "usr_guest_demo",
@@ -171,25 +321,22 @@ def init_db() -> None:
 
 
 def _ensure_user_stats(
-    conn: sqlite3.Connection,
+    conn: _DBConn,
     user_id: str,
     default_streak: int = 1,
     default_hours: float = 0.0,
 ) -> None:
-    row = conn.execute(
-        "SELECT user_id FROM user_stats WHERE user_id = ?", (user_id,)
-    ).fetchone()
-    if not row:
-        conn.execute(
-            """
-            INSERT INTO user_stats (user_id, streak_days, study_hours_completed, last_active_date)
-            VALUES (?, ?, ?, ?)
-            """,
-            (user_id, default_streak, default_hours, _today_str()),
-        )
+    conn.execute(
+        """
+        INSERT INTO user_stats (user_id, streak_days, study_hours_completed, last_active_date)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id) DO NOTHING
+        """,
+        (user_id, default_streak, default_hours, _today_str()),
+    )
 
 
-def _touch_streak(conn: sqlite3.Connection, user_id: str) -> None:
+def _touch_streak(conn: _DBConn, user_id: str) -> None:
     _ensure_user_stats(conn, user_id)
     row = conn.execute(
         "SELECT streak_days, last_active_date FROM user_stats WHERE user_id = ?",
@@ -207,7 +354,7 @@ def _touch_streak(conn: sqlite3.Connection, user_id: str) -> None:
     )
 
 
-def _serialize_user(row: sqlite3.Row) -> Dict[str, Any]:
+def _serialize_user(row: Any) -> Dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
@@ -367,13 +514,16 @@ def save_document(
 
 def list_documents(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     with get_connection() as conn:
+        order_col = _order_column(conn)
         if user_id:
             rows = conn.execute(
-                "SELECT * FROM documents WHERE user_id = ? ORDER BY rowid DESC",
+                f"SELECT * FROM documents WHERE user_id = ? ORDER BY {order_col} DESC",
                 (user_id,),
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM documents ORDER BY rowid DESC").fetchall()
+            rows = conn.execute(
+                f"SELECT * FROM documents ORDER BY {order_col} DESC"
+            ).fetchall()
 
         return [
             {
@@ -490,14 +640,15 @@ def save_chat_message(
 
 def get_chat_history(user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
     with get_connection() as conn:
+        order_col = _order_column(conn)
         rows = conn.execute(
-            """
+            f"""
             SELECT * FROM (
-                SELECT rowid AS _rid, * FROM chat_messages
+                SELECT {order_col} AS _rid, * FROM chat_messages
                 WHERE user_id = ?
-                ORDER BY rowid DESC
+                ORDER BY {order_col} DESC
                 LIMIT ?
-            )
+            ) AS sub
             ORDER BY _rid ASC
             """,
             (user_id, limit),
@@ -619,8 +770,9 @@ def submit_quiz_score(
 
 def list_quizzes(user_id: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
+        order_col = _order_column(conn)
         rows = conn.execute(
-            "SELECT * FROM quizzes WHERE user_id = ? ORDER BY rowid DESC LIMIT 20",
+            f"SELECT * FROM quizzes WHERE user_id = ? ORDER BY {order_col} DESC LIMIT 20",
             (user_id,),
         ).fetchall()
         return [
@@ -689,8 +841,9 @@ def save_study_plan(
 
 def get_latest_study_plan(user_id: str) -> Optional[Dict[str, Any]]:
     with get_connection() as conn:
+        order_col = _order_column(conn)
         row = conn.execute(
-            "SELECT * FROM study_plans WHERE user_id = ? ORDER BY rowid DESC LIMIT 1",
+            f"SELECT * FROM study_plans WHERE user_id = ? ORDER BY {order_col} DESC LIMIT 1",
             (user_id,),
         ).fetchone()
         if not row:
@@ -750,7 +903,7 @@ def update_study_plan_task(
 
 # ----------------- Activities & Progress ----------------- #
 def _log_activity_conn(
-    conn: sqlite3.Connection,
+    conn: _DBConn,
     user_id: str,
     act_type: str,
     title: str,
@@ -763,19 +916,20 @@ def _log_activity_conn(
         conn.execute(
             """
             UPDATE user_stats
-            SET study_hours_completed = ROUND(study_hours_completed + ?, 2)
+            SET study_hours_completed = study_hours_completed + ?
             WHERE user_id = ?
             """,
-            (duration_minutes / 60.0, user_id),
+            (round(duration_minutes / 60.0, 4), user_id),
         )
-    cur = conn.execute(
+    row = conn.execute(
         """
         INSERT INTO activities (user_id, type, title, score, agent, duration_minutes, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
+        RETURNING id
         """,
         (user_id, act_type, title, score, agent, duration_minutes, _now_iso()),
-    )
-    return cur.lastrowid
+    ).fetchone()
+    return int(row["id"])
 
 
 def log_activity(
@@ -839,7 +993,7 @@ def get_progress(user_id: str) -> Dict[str, Any]:
         ).fetchall()
 
         plan_rows = conn.execute(
-            "SELECT DISTINCT subject FROM study_plans WHERE user_id = ? ORDER BY rowid DESC LIMIT 6",
+            f"SELECT subject FROM study_plans WHERE user_id = ? GROUP BY subject ORDER BY MAX({_order_column(conn)}) DESC LIMIT 6",
             (user_id,),
         ).fetchall()
 

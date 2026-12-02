@@ -49,7 +49,12 @@ class LLMConfig:
 
 def load_env_files() -> None:
     """Load key=value pairs from .env files without overriding existing OS env vars."""
-    candidates = [REPO_ROOT / ".env", BACKEND_DIR / ".env"]
+    candidates = [
+        REPO_ROOT / ".env",
+        REPO_ROOT / ".env.local",
+        BACKEND_DIR / ".env",
+        BACKEND_DIR / ".env.local",
+    ]
     for env_path in candidates:
         if not env_path.is_file():
             continue
