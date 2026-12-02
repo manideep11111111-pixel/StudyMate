@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CheckCircleIcon,
   AwardIcon,
@@ -6,7 +6,7 @@ import {
   PlayIcon,
   LoaderIcon,
 } from './Icons';
-import { generateQuiz, submitQuizResult } from '../services/api';
+import { generateQuiz, submitQuizResult, getQuizById } from '../services/api';
 
 const DIFFICULTY_LABELS = {
   easy: 'Fundamentals',
@@ -14,18 +14,46 @@ const DIFFICULTY_LABELS = {
   hard: 'Advanced',
 };
 
-export default function QuizArena() {
+export default function QuizArena({ initialQuiz = null, onConsumeInitialQuiz }) {
   const [topic, setTopic] = useState('Computer Systems & Algorithms');
   const [difficulty, setDifficulty] = useState('medium');
   const [numQuestions, setNumQuestions] = useState(5);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [quiz, setQuiz] = useState(null);
+  const [quiz, setQuiz] = useState(initialQuiz);
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [revealed, setRevealed] = useState({});
   const [quizFinished, setQuizFinished] = useState(false);
+
+  useEffect(() => {
+    if (!initialQuiz) return;
+    let cancelled = false;
+    const applyQuiz = (qData) => {
+      if (cancelled || !qData) return;
+      setQuiz(qData);
+      setTopic(qData.topic || 'Computer Systems & Algorithms');
+      setDifficulty(qData.difficulty || 'medium');
+      setQuizFinished(false);
+      setCurrentIdx(0);
+      setSelectedAnswers({});
+      setRevealed({});
+      setError('');
+      onConsumeInitialQuiz?.();
+    };
+
+    if (Array.isArray(initialQuiz.questions) && initialQuiz.questions.length > 0) {
+      applyQuiz(initialQuiz);
+    } else if (initialQuiz.id) {
+      getQuizById(initialQuiz.id)
+        .then(applyQuiz)
+        .catch((err) => setError(err?.message || 'Failed to load quiz'));
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [initialQuiz]);
 
   const handleStartQuiz = async (e) => {
     e?.preventDefault();

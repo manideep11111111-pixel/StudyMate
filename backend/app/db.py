@@ -16,6 +16,9 @@ DB_PATH = os.getenv("STUDYMATE_DB_PATH", DEFAULT_DB_PATH)
 _pg_pool = None
 _pg_pool_dsn: Optional[str] = None
 _pg_pool_lock = threading.Lock()
+_initialized_target: Optional[str] = None
+_init_lock = threading.Lock()
+_migrated_users: set[str] = set()
 
 
 def _get_sqlite_path() -> str:
@@ -81,7 +84,7 @@ def _get_pool():
             max_size=10,
             open=True,
             check=ConnectionPool.check_connection,
-            kwargs={"row_factory": dict_row, "prepare_threshold": None},
+            kwargs={"row_factory": dict_row, "prepare_threshold": None, "connect_timeout": 10},
         )
         _pg_pool_dsn = dsn
         return _pg_pool
@@ -139,7 +142,7 @@ def _get_migration_connection() -> Iterator[_DBConn]:
         psycopg, dict_row, _ = _require_psycopg()
         direct_dsn = _get_direct_url()
         with psycopg.connect(
-            direct_dsn, row_factory=dict_row, prepare_threshold=None
+            direct_dsn, row_factory=dict_row, prepare_threshold=None, connect_timeout=10
         ) as conn:
             with conn.transaction():
                 yield _DBConn(conn, is_pg=True)
@@ -173,7 +176,17 @@ def _today_str() -> str:
     return datetime.date.today().isoformat()
 
 
-def init_db() -> None:
+def init_db(force: bool = False) -> None:
+    global _initialized_target
+    target_key = f"pg:{_get_direct_url()}" if _is_postgres() else f"sqlite:{_get_sqlite_path()}"
+    with _init_lock:
+        if not force and _initialized_target == target_key:
+            return
+        _init_db_impl()
+        _initialized_target = target_key
+
+
+def _init_db_impl() -> None:
     with _get_migration_connection() as conn:
         float_type = "DOUBLE PRECISION" if conn.is_pg else "REAL"
         seq_col = "seq BIGSERIAL, " if conn.is_pg else ""
@@ -231,6 +244,8 @@ def init_db() -> None:
                 coordinator_note TEXT,
                 content TEXT NOT NULL,
                 document_id TEXT,
+                steps_json TEXT,
+                artifacts_json TEXT,
                 timestamp TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
@@ -296,6 +311,8 @@ def init_db() -> None:
         if conn.is_pg:
             conn.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS embeddings_json TEXT")
             conn.execute("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS session_id TEXT")
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS steps_json TEXT")
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS artifacts_json TEXT")
             for tbl in ("documents", "chat_sessions", "chat_messages", "quizzes", "study_plans"):
                 conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS seq BIGSERIAL")
         else:
@@ -312,6 +329,10 @@ def init_db() -> None:
             ]
             if "session_id" not in chat_cols:
                 conn.execute("ALTER TABLE chat_messages ADD COLUMN session_id TEXT")
+            if "steps_json" not in chat_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN steps_json TEXT")
+            if "artifacts_json" not in chat_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN artifacts_json TEXT")
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id, created_at)"
@@ -535,6 +556,17 @@ def save_document(
     }
 
 
+def count_documents(user_id: Optional[str] = None) -> int:
+    with get_connection() as conn:
+        if user_id:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM documents WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        else:
+            row = conn.execute("SELECT COUNT(*) AS c FROM documents").fetchone()
+        return int(row["c"]) if row else 0
+
+
 def list_documents(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         order_col = _order_column(conn)
@@ -569,17 +601,17 @@ def get_document_entries(
     with get_connection() as conn:
         if document_id:
             rows = conn.execute(
-                "SELECT chunks_json, embeddings_json FROM documents WHERE id = ?",
+                "SELECT id, name, chunks_json, embeddings_json FROM documents WHERE id = ?",
                 (document_id,),
             ).fetchall()
         elif user_id:
             rows = conn.execute(
-                "SELECT chunks_json, embeddings_json FROM documents WHERE user_id = ?",
+                "SELECT id, name, chunks_json, embeddings_json FROM documents WHERE user_id = ?",
                 (user_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT chunks_json, embeddings_json FROM documents"
+                "SELECT id, name, chunks_json, embeddings_json FROM documents"
             ).fetchall()
 
         entries: List[Dict[str, Any]] = []
@@ -588,7 +620,15 @@ def get_document_entries(
             embeddings = json.loads(r["embeddings_json"]) if r["embeddings_json"] else None
             for idx, chunk in enumerate(chunks):
                 emb = embeddings[idx] if embeddings and idx < len(embeddings) else None
-                entries.append({"chunk": chunk, "embedding": emb})
+                entries.append(
+                    {
+                        "documentId": r["id"],
+                        "documentName": r["name"],
+                        "chunkIndex": idx + 1,
+                        "chunk": chunk,
+                        "embedding": emb,
+                    }
+                )
         return entries
 
 
@@ -619,6 +659,12 @@ def _derive_session_title(text: str) -> str:
 
 def _migrate_legacy_messages(conn: _DBConn, user_id: str) -> None:
     """Attach any pre-session chat_messages rows for user_id to a legacy session."""
+    if not conn.is_pg:
+        # In tests/SQLite, local file queries are instant and DB path may swap
+        pass
+    elif user_id in _migrated_users:
+        return
+
     order_col = _order_column(conn)
     orphan = conn.execute(
         f"""
@@ -630,6 +676,8 @@ def _migrate_legacy_messages(conn: _DBConn, user_id: str) -> None:
         (user_id,),
     ).fetchone()
     if not orphan:
+        if conn.is_pg:
+            _migrated_users.add(user_id)
         return
 
     legacy_id = f"chat_{uuid.uuid4().hex[:10]}"
@@ -650,6 +698,8 @@ def _migrate_legacy_messages(conn: _DBConn, user_id: str) -> None:
         """,
         (legacy_id, user_id),
     )
+    if conn.is_pg:
+        _migrated_users.add(user_id)
 
 
 def create_chat_session(
@@ -759,10 +809,14 @@ def save_chat_message(
     document_id: Optional[str] = None,
     timestamp: Optional[str] = None,
     session_id: Optional[str] = None,
+    steps: Optional[List[Dict[str, Any]]] = None,
+    artifacts: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     msg_id = f"msg_{uuid.uuid4().hex[:10]}"
     ts = timestamp or datetime.datetime.now().strftime("%I:%M %p")
     created_at = _now_iso()
+    steps_json = json.dumps(steps) if steps else None
+    artifacts_json = json.dumps(artifacts) if artifacts else None
     with get_connection() as conn:
         if session_id:
             existing = conn.execute(
@@ -798,9 +852,9 @@ def save_chat_message(
             """
             INSERT INTO chat_messages (
                 id, user_id, session_id, role, agent, delegated_to, delegation_reason,
-                coordinator_note, content, document_id, timestamp, created_at
+                coordinator_note, content, document_id, steps_json, artifacts_json, timestamp, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 msg_id,
@@ -813,6 +867,8 @@ def save_chat_message(
                 coordinator_note,
                 content,
                 document_id,
+                steps_json,
+                artifacts_json,
                 ts,
                 created_at,
             ),
@@ -830,8 +886,162 @@ def save_chat_message(
         "coordinatorNote": coordinator_note,
         "content": content,
         "documentId": document_id,
+        "steps": steps or [],
+        "artifacts": artifacts or [],
         "timestamp": ts,
     }
+
+
+def save_chat_turn(
+    *,
+    user_id: str,
+    user_content: str,
+    assistant_content: str,
+    delegated_to: str,
+    delegation_reason: str,
+    coordinator_note: str,
+    document_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    timestamp: Optional[str] = None,
+    steps: Optional[List[Dict[str, Any]]] = None,
+    artifacts: Optional[List[Dict[str, Any]]] = None,
+    activity_title: Optional[str] = None,
+    activity_agent: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Persist session, user message, assistant message, and activity in one DB transaction."""
+    ts = timestamp or datetime.datetime.now().strftime("%I:%M %p")
+    now = _now_iso()
+    resolved_session_id = (session_id or "").strip() or f"chat_{uuid.uuid4().hex[:10]}"
+    user_msg_id = f"msg_{uuid.uuid4().hex[:10]}"
+    asst_msg_id = f"msg_{uuid.uuid4().hex[:10]}"
+    steps_json = json.dumps(steps) if steps else None
+    artifacts_json = json.dumps(artifacts) if artifacts else None
+
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id, title, document_id, created_at FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (resolved_session_id, user_id),
+        ).fetchone()
+
+        if not existing:
+            session_title = _derive_session_title(user_content)
+            session_created_at = now
+            session_doc_id = document_id
+            conn.execute(
+                """
+                INSERT INTO chat_sessions (id, user_id, title, document_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (resolved_session_id, user_id, session_title, session_doc_id, now, now),
+            )
+        else:
+            session_title = (
+                _derive_session_title(user_content)
+                if existing["title"] == "New chat"
+                else existing["title"]
+            )
+            session_created_at = existing["created_at"]
+            session_doc_id = document_id if document_id is not None else existing["document_id"]
+            conn.execute(
+                """
+                UPDATE chat_sessions
+                SET title = ?, document_id = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (session_title, session_doc_id, now, resolved_session_id, user_id),
+            )
+
+        conn.execute(
+            """
+            INSERT INTO chat_messages (
+                id, user_id, session_id, role, agent, delegated_to, delegation_reason,
+                coordinator_note, content, document_id, steps_json, artifacts_json, timestamp, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_msg_id,
+                user_id,
+                resolved_session_id,
+                "user",
+                None,
+                None,
+                None,
+                None,
+                user_content,
+                document_id,
+                None,
+                None,
+                ts,
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO chat_messages (
+                id, user_id, session_id, role, agent, delegated_to, delegation_reason,
+                coordinator_note, content, document_id, steps_json, artifacts_json, timestamp, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asst_msg_id,
+                user_id,
+                resolved_session_id,
+                "assistant",
+                "COORDINATOR",
+                delegated_to,
+                delegation_reason,
+                coordinator_note,
+                assistant_content,
+                document_id,
+                steps_json,
+                artifacts_json,
+                ts,
+                now,
+            ),
+        )
+
+        _log_activity_conn(
+            conn,
+            user_id=user_id,
+            act_type="chat",
+            title=activity_title or f"{delegated_to.title()} Session: {user_content[:42]}",
+            agent=activity_agent or f"{delegated_to.title()} Agent",
+            duration_minutes=5.0,
+        )
+
+        cnt_row = conn.execute(
+            "SELECT COUNT(*) AS c FROM chat_messages WHERE session_id = ? AND user_id = ?",
+            (resolved_session_id, user_id),
+        ).fetchone()
+        msg_count = int(cnt_row["c"]) if cnt_row else 2
+
+    session_obj = {
+        "id": resolved_session_id,
+        "userId": user_id,
+        "title": session_title,
+        "documentId": session_doc_id,
+        "messageCount": msg_count,
+        "createdAt": session_created_at,
+        "updatedAt": now,
+    }
+    assistant_msg = {
+        "id": asst_msg_id,
+        "userId": user_id,
+        "sessionId": resolved_session_id,
+        "role": "assistant",
+        "agent": "COORDINATOR",
+        "delegatedTo": delegated_to,
+        "delegationReason": delegation_reason,
+        "coordinatorNote": coordinator_note,
+        "content": assistant_content,
+        "documentId": document_id,
+        "steps": steps or [],
+        "artifacts": artifacts or [],
+        "timestamp": ts,
+    }
+    return session_obj, assistant_msg
 
 
 def get_chat_history(
@@ -893,6 +1103,8 @@ def get_chat_history(
                 "coordinatorNote": r["coordinator_note"],
                 "content": r["content"],
                 "documentId": r["document_id"],
+                "steps": json.loads(r["steps_json"]) if r["steps_json"] else [],
+                "artifacts": json.loads(r["artifacts_json"]) if r["artifacts_json"] else [],
                 "timestamp": r["timestamp"],
             }
             for r in rows
@@ -1026,6 +1238,26 @@ def list_quizzes(user_id: str) -> List[Dict[str, Any]]:
         ]
 
 
+def get_quiz_by_id(quiz_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        r = conn.execute(
+            "SELECT * FROM quizzes WHERE id = ? AND user_id = ?",
+            (quiz_id, user_id),
+        ).fetchone()
+        if not r:
+            return None
+        return {
+            "id": r["id"],
+            "userId": r["user_id"],
+            "topic": r["topic"],
+            "difficulty": r["difficulty"],
+            "questions": json.loads(r["questions_json"]),
+            "studentScore": r["student_score"],
+            "createdAt": r["created_at"],
+            "submittedAt": r["submitted_at"],
+        }
+
+
 # ----------------- Study Plans ----------------- #
 def save_study_plan(
     user_id: str,
@@ -1093,6 +1325,70 @@ def get_latest_study_plan(user_id: str) -> Optional[Dict[str, Any]]:
             "availableHours": row["available_hours"],
             "status": row["status"],
             "phases": json.loads(row["phases_json"]),
+            "createdAt": row["created_at"],
+        }
+
+
+def get_study_plan_by_id(plan_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM study_plans WHERE id = ? AND user_id = ?",
+            (plan_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "userId": row["user_id"],
+            "subject": row["subject"],
+            "examDate": row["exam_date"],
+            "availableHours": row["available_hours"],
+            "status": row["status"],
+            "phases": json.loads(row["phases_json"]),
+            "createdAt": row["created_at"],
+        }
+
+
+def update_study_plan_phases(
+    plan_id: str,
+    user_id: str,
+    phases: List[Dict[str, Any]],
+    exam_date: Optional[str] = None,
+    available_hours: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM study_plans WHERE id = ? AND user_id = ?",
+            (plan_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        new_exam = exam_date.strip() if exam_date and exam_date.strip() else row["exam_date"]
+        new_hours = float(available_hours) if available_hours is not None else float(row["available_hours"])
+        now = _now_iso()
+        conn.execute(
+            """
+            UPDATE study_plans
+            SET phases_json = ?, exam_date = ?, available_hours = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (json.dumps(phases), new_exam, new_hours, now, plan_id, user_id),
+        )
+        _log_activity_conn(
+            conn,
+            user_id=user_id,
+            act_type="plan",
+            title=f"Rescheduled Study Plan: {row['subject']}",
+            agent="Planner Agent",
+        )
+        return {
+            "id": row["id"],
+            "userId": row["user_id"],
+            "subject": row["subject"],
+            "examDate": new_exam,
+            "availableHours": new_hours,
+            "status": row["status"],
+            "phases": phases,
             "createdAt": row["created_at"],
         }
 

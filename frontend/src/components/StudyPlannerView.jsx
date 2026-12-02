@@ -11,11 +11,12 @@ import {
 import {
   generateStudyPlan,
   getLatestStudyPlan,
+  getStudyPlanById,
   toggleStudyPlanTask,
   logStudyActivity,
 } from '../services/api';
 
-export default function StudyPlannerView() {
+export default function StudyPlannerView({ initialPlan = null, onConsumeInitialPlan }) {
   const [subject, setSubject] = useState('Operating Systems & Concurrency');
   const [examDate, setExamDate] = useState('In 14 Days');
   const [availableHours, setAvailableHours] = useState('3.0');
@@ -24,7 +25,7 @@ export default function StudyPlannerView() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [currentPlan, setCurrentPlan] = useState(null);
+  const [currentPlan, setCurrentPlan] = useState(initialPlan);
 
   const [pomodoroSeconds, setPomodoroSeconds] = useState(25 * 60);
   const [pomodoroRunning, setPomodoroRunning] = useState(false);
@@ -65,6 +66,27 @@ export default function StudyPlannerView() {
 
   useEffect(() => {
     let cancelled = false;
+    if (initialPlan) {
+      const applyPlan = (planData) => {
+        if (cancelled || !planData) return;
+        setCurrentPlan(planData);
+        setSubject(planData.subject || 'Operating Systems & Concurrency');
+        setExamDate(planData.examDate || 'In 14 Days');
+        setAvailableHours(String(planData.availableHours || '3.0'));
+        onConsumeInitialPlan?.();
+      };
+      if (Array.isArray(initialPlan.phases)) {
+        applyPlan(initialPlan);
+      } else if (initialPlan.id) {
+        getStudyPlanById(initialPlan.id)
+          .then(applyPlan)
+          .catch((err) => setError(err?.message || 'Failed to load study plan'));
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
     getLatestStudyPlan().then((savedPlan) => {
       if (cancelled) return;
       if (savedPlan) {
@@ -77,7 +99,7 @@ export default function StudyPlannerView() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialPlan]);
 
   const toggleTask = async (phaseIdx, taskIdx) => {
     if (!currentPlan) return;

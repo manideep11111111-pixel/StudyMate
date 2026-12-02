@@ -1,17 +1,20 @@
+import asyncio
 import datetime
 import io
 import json
 import math
 import re
+import threading
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app import auth, db, llm
+from app import agents, auth, db, llm
 
 llm.load_env_files()
 
@@ -170,6 +173,15 @@ def search_chunks(
     if not entries:
         return []
 
+    def _entry_dict(e: Dict[str, Any], fallback_idx: int, score: float) -> Dict[str, Any]:
+        return {
+            "index": e.get("chunkIndex", fallback_idx),
+            "documentId": e.get("documentId"),
+            "documentName": e.get("documentName"),
+            "score": score,
+            "chunk": e["chunk"],
+        }
+
     # Use dense cosine similarity when embeddings exist and an embedding model is configured
     if any(e["embedding"] for e in entries) and llm_cfg and llm_cfg.embedding_model:
         q_vecs = llm.create_embeddings([query], llm_cfg)
@@ -179,21 +191,21 @@ def search_chunks(
                 (
                     cosine_similarity(q_vec, e["embedding"]) if e["embedding"] else 0.0,
                     idx + 1,
-                    e["chunk"],
+                    e,
                 )
                 for idx, e in enumerate(entries)
             ]
             vec_scored.sort(key=lambda x: x[0], reverse=True)
             if vec_scored and vec_scored[0][0] > 0.15:
                 return [
-                    {"index": idx, "score": score, "chunk": ch}
-                    for score, idx, ch in vec_scored[:top_k]
+                    _entry_dict(entry, idx, score)
+                    for score, idx, entry in vec_scored[:top_k]
                 ]
 
     q_terms = extract_terms(query)
     if not q_terms:
         return [
-            {"index": idx + 1, "score": 1.0, "chunk": e["chunk"]}
+            _entry_dict(e, idx + 1, 1.0)
             for idx, e in enumerate(entries[:top_k])
         ]
 
@@ -203,18 +215,18 @@ def search_chunks(
         c_terms = extract_terms(ch)
         matches = len(q_terms.intersection(c_terms))
         score = matches / math.sqrt(len(c_terms) * len(q_terms)) if c_terms else 0.0
-        scored.append((score, idx + 1, ch))
+        scored.append((score, idx + 1, e))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     relevant = [
-        {"index": idx, "score": s, "chunk": ch}
-        for s, idx, ch in scored[:top_k]
+        _entry_dict(entry, idx, s)
+        for s, idx, entry in scored[:top_k]
         if s > 0.05
     ]
     if relevant:
         return relevant
     return [
-        {"index": idx + 1, "score": 0.0, "chunk": e["chunk"]}
+        _entry_dict(e, idx + 1, 0.0)
         for idx, e in enumerate(entries[:top_k])
     ]
 
@@ -264,7 +276,7 @@ def _route_request_with_llm(
         ],
         config=cfg,
         temperature=0.0,
-        max_tokens=150,
+        max_tokens=512,
         json_mode=True,
     )
     parsed = llm.extract_json_object(raw) or {}
@@ -281,6 +293,7 @@ def _build_agent_system_prompt(
     agent: str,
     doc_context: str = "",
     progress_snapshot: Optional[Dict[str, Any]] = None,
+    with_tools: bool = False,
 ) -> str:
     role_guidance = {
         "COORDINATOR": (
@@ -322,6 +335,20 @@ def _build_agent_system_prompt(
         "- Use LaTeX math ($...$ inline and $$...$$ display) for equations and complexity notation.\n"
         "- Never invent fake citations or fake user statistics."
     )
+
+    if with_tools:
+        prompt += (
+            "\n\nWorkspace Action Tools:\n"
+            "- You have live tools connected to the student's StudyMate workspace:\n"
+            "  * `create_study_plan`: Save a real multi-phase plan into Study Planner when asked to build a study plan/schedule.\n"
+            "  * `update_study_plan_task`: Mark a task complete/incomplete on the latest plan.\n"
+            "  * `reschedule_study_plan`: Adjust exam dates or daily hours on the student's active plan.\n"
+            "  * `create_quiz`: Generate and save a graded interactive quiz in Quiz Arena when asked to create/start a quiz or test.\n"
+            "  * `search_documents`: Run targeted searches across uploaded study documents.\n"
+            "  * `get_study_progress`: Inspect real quiz scores, weak subjects, and task completion.\n"
+            "- Only invoke tools when an action or live lookup is genuinely needed; for normal conceptual Q&A, answer directly.\n"
+            "- After creating a quiz or study plan via a tool, summarize what was saved without dumping redundant raw JSON."
+        )
 
     if doc_context:
         prompt += (
@@ -514,12 +541,11 @@ def _with_token(user: Dict[str, Any]) -> Dict[str, Any]:
 @app.get("/api/health")
 def health():
     cfg = llm.resolve_llm_config()
-    docs = db.list_documents()
     return {
         "status": "ok",
         "service": "StudyMate AI Backend (Python/FastAPI)",
         "database": db.get_db_backend_label(),
-        "indexed_documents": len(docs),
+        "indexed_documents": db.count_documents(),
         "llmConfigured": cfg.is_configured,
         "llmProvider": cfg.provider_label,
         "llmModel": cfg.model or None,
@@ -707,92 +733,171 @@ async def chat(
     )
 
     try:
-        agent, routing_reason = _route_request_with_llm(
-            message=user_text,
-            has_pinned_document=bool(req.documentId),
+        result = agents.run_agent_pipeline(
+            user_id=user_id,
+            user_text=user_text,
+            prior_history=prior_history,
+            document_id=req.documentId,
             cfg=cfg,
+            stream=False,
+            emit=lambda _ev: None,
+            route_fn=_route_request_with_llm,
+            build_system_prompt_fn=_build_agent_system_prompt,
+            format_history_fn=_format_history_turns,
+            search_chunks_fn=search_chunks,
+            generate_quiz_fn=_generate_quiz_with_llm,
+            generate_plan_fn=_generate_plan_with_llm,
         )
-
-        doc_context = ""
-        if req.documentId or agent == "RAG":
-            hits = search_chunks(
-                req.documentId,
-                user_text,
-                top_k=3,
-                user_id=user_id,
-                llm_cfg=cfg,
-            )
-            if hits:
-                doc_context = "\n\n".join(
-                    f"[Chunk #{h['index']}]: {h['chunk']}" for h in hits
-                )
-
-        progress_snapshot = (
-            db.get_progress(user_id) if agent in ("PROGRESS", "RECOMMENDATION") else None
-        )
-
-        system_prompt = _build_agent_system_prompt(
-            agent=agent,
-            doc_context=doc_context,
-            progress_snapshot=progress_snapshot,
-        )
-        messages = [{"role": "system", "content": system_prompt}]
-        messages.extend(_format_history_turns(prior_history))
-        messages.append({"role": "user", "content": user_text})
-
-        reply_content = llm.chat_completion(messages=messages, config=cfg)
     except llm.LLMError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    if not session_id:
-        created_session = db.create_chat_session(
-            user_id=user_id,
-            title=user_text,
-            document_id=req.documentId,
-        )
-        session_id = created_session["id"]
+    agent = result["agent"]
+    reason = result["delegationReason"]
+    note = result["coordinatorNote"]
+    reply_content = result["content"]
+    steps = result["steps"]
+    artifacts = result["artifacts"]
 
-    reason = f"{cfg.provider_label} ({cfg.model}) • {routing_reason}"
-    note = f"Coordinator analyzed student prompt -> Routed to specialized {agent} Agent."
-
-    db.save_chat_message(
+    session_obj, saved_assistant = db.save_chat_turn(
         user_id=user_id,
-        role="user",
-        content=user_text,
-        document_id=req.documentId,
-        timestamp=now_str,
-        session_id=session_id,
-    )
-    db.save_chat_message(
-        user_id=user_id,
-        role="assistant",
-        agent="COORDINATOR",
+        user_content=user_text,
+        assistant_content=reply_content,
         delegated_to=agent,
         delegation_reason=reason,
         coordinator_note=note,
-        content=reply_content,
         document_id=req.documentId,
-        timestamp=now_str,
         session_id=session_id,
+        timestamp=now_str,
+        steps=steps,
+        artifacts=artifacts,
+        activity_title=f"{agent.title()} Session: {user_text[:42]}",
+        activity_agent=f"{agent.title()} Agent",
     )
-    db.log_activity(
-        user_id=user_id,
-        act_type="chat",
-        title=f"{agent.title()} Session: {user_text[:42]}",
-        agent=f"{agent.title()} Agent",
-        duration_minutes=5.0,
-    )
-    session_obj = db.get_chat_session(user_id, session_id)
 
     return {
-        "sessionId": session_id,
+        "sessionId": session_obj["id"],
         "session": session_obj,
         "agent": agent,
         "delegationReason": reason,
         "content": reply_content,
+        "steps": steps,
+        "artifacts": artifacts,
         "timestamp": now_str,
         "coordinatorNote": note,
     }
+
+
+@app.post("/api/coordinator/chat/stream")
+async def chat_stream(
+    req: ChatRequest,
+    authorization: Optional[str] = Header(None),
+    x_llm_base_url: Optional[str] = Header(None),
+    x_llm_api_key: Optional[str] = Header(None),
+    x_llm_model: Optional[str] = Header(None),
+):
+    user_id = resolve_user_id(authorization)
+    user_text = req.message.strip()
+    if not user_text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+
+    cfg = llm.resolve_llm_config(
+        header_base_url=x_llm_base_url,
+        header_api_key=x_llm_api_key,
+        header_model=x_llm_model,
+        request_config=req.config,
+    )
+    if not cfg.api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM_API_KEY is not configured. Set LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL in your .env file.",
+        )
+    if not cfg.model:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM_MODEL is not configured. Set LLM_MODEL in your .env file (e.g. llama-3.3-70b-versatile).",
+        )
+
+    now_str = datetime.datetime.now().strftime("%I:%M %p")
+    session_id = (req.sessionId or "").strip() or None
+    prior_history = (
+        db.get_chat_history(user_id, limit=10, session_id=session_id)
+        if session_id
+        else (req.history or [])
+    )
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
+
+    def emit(event: Dict[str, Any]) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    def worker() -> None:
+        nonlocal session_id
+        try:
+            result = agents.run_agent_pipeline(
+                user_id=user_id,
+                user_text=user_text,
+                prior_history=prior_history,
+                document_id=req.documentId,
+                cfg=cfg,
+                stream=True,
+                emit=emit,
+                route_fn=_route_request_with_llm,
+                build_system_prompt_fn=_build_agent_system_prompt,
+                format_history_fn=_format_history_turns,
+                search_chunks_fn=search_chunks,
+                generate_quiz_fn=_generate_quiz_with_llm,
+                generate_plan_fn=_generate_plan_with_llm,
+            )
+
+            session_obj, saved_assistant = db.save_chat_turn(
+                user_id=user_id,
+                user_content=user_text,
+                assistant_content=result["content"],
+                delegated_to=result["agent"],
+                delegation_reason=result["delegationReason"],
+                coordinator_note=result["coordinatorNote"],
+                document_id=req.documentId,
+                session_id=session_id,
+                timestamp=now_str,
+                steps=result["steps"],
+                artifacts=result["artifacts"],
+                activity_title=f"{result['agent'].title()} Session: {user_text[:42]}",
+                activity_agent=f"{result['agent'].title()} Agent",
+            )
+            emit(
+                {
+                    "type": "done",
+                    "sessionId": session_obj["id"],
+                    "session": session_obj,
+                    "message": saved_assistant,
+                }
+            )
+        except llm.LLMError as exc:
+            emit({"type": "error", "detail": exc.message, "statusCode": exc.status_code})
+        except Exception as exc:
+            emit({"type": "error", "detail": f"Agent execution error: {exc}", "statusCode": 500})
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    async def event_stream():
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/documents/upload")
@@ -896,6 +1001,15 @@ def get_quizzes(authorization: Optional[str] = Header(None)):
     return db.list_quizzes(user_id)
 
 
+@app.get("/api/quizzes/{quiz_id}")
+def get_quiz(quiz_id: str, authorization: Optional[str] = Header(None)):
+    user_id = resolve_user_id(authorization)
+    quiz = db.get_quiz_by_id(quiz_id, user_id)
+    if not quiz:
+        raise HTTPException(status_code=404, detail="Quiz not found.")
+    return quiz
+
+
 @app.post("/api/quizzes/{quiz_id}/submit")
 def submit_quiz(
     quiz_id: str, req: QuizSubmitRequest, authorization: Optional[str] = Header(None)
@@ -953,6 +1067,15 @@ def get_latest_plan(authorization: Optional[str] = Header(None)):
     plan = db.get_latest_study_plan(user_id)
     if not plan:
         raise HTTPException(status_code=404, detail="No study plan saved yet.")
+    return plan
+
+
+@app.get("/api/plans/{plan_id}")
+def get_plan(plan_id: str, authorization: Optional[str] = Header(None)):
+    user_id = resolve_user_id(authorization)
+    plan = db.get_study_plan_by_id(plan_id, user_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Study plan not found.")
     return plan
 
 

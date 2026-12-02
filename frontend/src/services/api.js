@@ -292,6 +292,81 @@ export const sendCoordinatorMessage = async (
   return await res.json();
 };
 
+export const streamCoordinatorMessage = async ({
+  message,
+  chatHistory = [],
+  activeDocId = null,
+  sessionId = null,
+  signal,
+  onEvent,
+}) => {
+  const config = getStoredConfig();
+  const res = await authFetch(`${API_BASE}/coordinator/chat/stream`, {
+    method: 'POST',
+    headers: getAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...getLLMOverrideHeaders(),
+    }),
+    body: JSON.stringify({
+      message,
+      history: chatHistory,
+      documentId: activeDocId,
+      sessionId,
+      config,
+    }),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      await parseErrorMessage(res, 'Failed to stream response from the LLM backend.')
+    );
+  }
+
+  if (!res.body) {
+    throw new Error('Streaming is not supported in this browser response.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const processChunk = (rawBlock) => {
+    const lines = rawBlock.split('\n');
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(jsonStr);
+      } catch (e) {
+        // Ignore malformed partial JSON frame
+        continue;
+      }
+      onEvent?.(parsed);
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      processChunk(part);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    processChunk(buffer);
+  }
+};
+
 // ----------------- Documents / RAG ----------------- //
 
 export const uploadDocument = async (file) => {
@@ -360,6 +435,16 @@ export const submitQuizResult = async (quizId, studentScore, correctCount, total
   return await res.json();
 };
 
+export const getQuizById = async (quizId) => {
+  const res = await authFetch(`${API_BASE}/quizzes/${encodeURIComponent(quizId)}`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Failed to load quiz.'));
+  }
+  return await res.json();
+};
+
 // ----------------- Study Plans ----------------- //
 
 export const getLatestStudyPlan = async () => {
@@ -397,6 +482,16 @@ export const toggleStudyPlanTask = async (planId, taskId, completed) => {
     body: JSON.stringify({ taskId, completed }),
   });
   if (!res.ok) return null;
+  return await res.json();
+};
+
+export const getStudyPlanById = async (planId) => {
+  const res = await authFetch(`${API_BASE}/plans/${encodeURIComponent(planId)}`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Failed to load study plan.'));
+  }
   return await res.json();
 };
 

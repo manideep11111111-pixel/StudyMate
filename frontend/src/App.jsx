@@ -32,6 +32,8 @@ export default function App() {
   });
   const [selectedDocId, setSelectedDocId] = useState('');
   const [pendingPrompt, setPendingPrompt] = useState('');
+  const [pendingQuiz, setPendingQuiz] = useState(null);
+  const [pendingPlan, setPendingPlan] = useState(null);
 
   useEffect(() => {
     getServerLLMConfig().then(setServerLLMConfig);
@@ -116,6 +118,16 @@ export default function App() {
     setActiveTab('chat');
   };
 
+  const handleOpenQuizFromChat = (quizObj) => {
+    setPendingQuiz(quizObj);
+    setActiveTab('quiz');
+  };
+
+  const handleOpenPlanFromChat = (planObj) => {
+    setPendingPlan(planObj);
+    setActiveTab('planner');
+  };
+
   if (!currentUser) {
     return <AuthPage onLoginSuccess={handleLoginSuccess} />;
   }
@@ -139,6 +151,8 @@ export default function App() {
             initialDocId={selectedDocId}
             pendingPrompt={pendingPrompt}
             onConsumePendingPrompt={() => setPendingPrompt('')}
+            onOpenQuiz={handleOpenQuizFromChat}
+            onOpenPlan={handleOpenPlanFromChat}
           />
         )}
         {activeTab === 'documents' && (
@@ -148,8 +162,18 @@ export default function App() {
             onSelectDocForChat={handleSelectDocForChat}
           />
         )}
-        {activeTab === 'planner' && <StudyPlannerView />}
-        {activeTab === 'quiz' && <QuizArena />}
+        {activeTab === 'planner' && (
+          <StudyPlannerView
+            initialPlan={pendingPlan}
+            onConsumeInitialPlan={() => setPendingPlan(null)}
+          />
+        )}
+        {activeTab === 'quiz' && (
+          <QuizArena
+            initialQuiz={pendingQuiz}
+            onConsumeInitialQuiz={() => setPendingQuiz(null)}
+          />
+        )}
         {activeTab === 'progress' && (
           <ProgressDashboard onAskTutorForWeakness={handleAskTutorForWeakness} />
         )}

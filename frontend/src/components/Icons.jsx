@@ -34,6 +34,10 @@ import {
   Menu,
   Plus,
   MessageSquare,
+  ChevronDown,
+  ChevronRight,
+  Square,
+  Wrench,
 } from 'lucide-react';
 
 const withIcon = (LucideComponent) => ({ className = 'w-4 h-4', strokeWidth = 1.5, ...props }) => (
@@ -82,3 +86,7 @@ export const LoaderIcon = withIcon(Loader2);
 export const MenuIcon = withIcon(Menu);
 export const PlusIcon = withIcon(Plus);
 export const MessageSquareIcon = withIcon(MessageSquare);
+export const ChevronDownIcon = withIcon(ChevronDown);
+export const ChevronRightIcon = withIcon(ChevronRight);
+export const SquareIcon = withIcon(Square);
+export const WrenchIcon = withIcon(Wrench);

@@ -224,7 +224,7 @@ def _post_json(
 
 
 def chat_completion(
-    messages: List[Dict[str, str]],
+    messages: List[Dict[str, Any]],
     config: LLMConfig,
     *,
     temperature: Optional[float] = None,
@@ -261,7 +261,13 @@ def chat_completion(
         data = _post_json(url, config.api_key, payload)
     except LLMError as exc:
         # Some OpenAI-compatible providers/models reject response_format=json_object
-        if json_mode and exc.status_code == 400 and "response_format" in exc.message.lower():
+        # or fail strict JSON validation on reasoning models.
+        err_lower = exc.message.lower()
+        if json_mode and exc.status_code == 400 and (
+            "response_format" in err_lower
+            or "json" in err_lower
+            or "failed_generation" in err_lower
+        ):
             payload.pop("response_format", None)
             data = _post_json(url, config.api_key, payload)
         else:
@@ -279,6 +285,276 @@ def chat_completion(
         raise LLMError("LLM provider returned an empty response.", status_code=502)
 
     return str(text).strip()
+
+
+def _validate_config(config: LLMConfig) -> str:
+    if not config.api_key:
+        raise LLMConfigurationError(
+            "LLM_API_KEY is not configured. Set LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL in your .env file."
+        )
+    if not config.model:
+        raise LLMConfigurationError(
+            "LLM_MODEL is not configured. Set LLM_MODEL in your .env file (e.g. llama-3.3-70b-versatile)."
+        )
+    return (
+        config.base_url
+        if config.base_url.endswith("/chat/completions")
+        else f"{config.base_url}/chat/completions"
+    )
+
+
+def _normalize_tool_calls(raw_calls: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw_calls, list):
+        return []
+    normalized: List[Dict[str, Any]] = []
+    for idx, call in enumerate(raw_calls):
+        if not isinstance(call, dict):
+            continue
+        fn = call.get("function") or {}
+        name = str(fn.get("name") or "").strip()
+        if not name:
+            continue
+        normalized.append(
+            {
+                "id": str(call.get("id") or f"call_{idx + 1}"),
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": str(fn.get("arguments") or "{}"),
+                },
+            }
+        )
+    return normalized
+
+
+def chat_completion_with_tools(
+    messages: List[Dict[str, Any]],
+    config: LLMConfig,
+    *,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    tool_choice: Optional[Any] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Invoke /chat/completions with optional tool schemas, returning content and tool_calls."""
+    url = _validate_config(config)
+    payload: Dict[str, Any] = {
+        "model": config.model,
+        "messages": messages,
+        "temperature": config.temperature if temperature is None else temperature,
+    }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    if tools:
+        payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+
+    try:
+        data = _post_json(url, config.api_key, payload)
+    except LLMError as exc:
+        if tools and exc.status_code == 400 and (
+            "tool" in exc.message.lower() or "function" in exc.message.lower()
+        ):
+            payload.pop("tools", None)
+            payload.pop("tool_choice", None)
+            data = _post_json(url, config.api_key, payload)
+        else:
+            raise
+
+    try:
+        msg = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LLMError(
+            "LLM provider returned an unexpected response structure.",
+            status_code=502,
+        ) from exc
+
+    content = msg.get("content")
+    tool_calls = _normalize_tool_calls(msg.get("tool_calls"))
+    return {
+        "content": str(content).strip() if content else "",
+        "tool_calls": tool_calls,
+    }
+
+
+def stream_chat_completion_with_tools(
+    messages: List[Dict[str, Any]],
+    config: LLMConfig,
+    *,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    tool_choice: Optional[Any] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    timeout: int = 90,
+):
+    """Stream /chat/completions SSE chunks, yielding token deltas and a final finish event."""
+    url = _validate_config(config)
+
+    def _open_stream(include_tools: bool):
+        payload: Dict[str, Any] = {
+            "model": config.model,
+            "messages": messages,
+            "temperature": config.temperature if temperature is None else temperature,
+            "stream": True,
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        if include_tools and tools:
+            payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream, application/json",
+                "Authorization": f"Bearer {config.api_key}",
+                "User-Agent": "StudyMate-AI/2.0",
+            },
+            method="POST",
+        )
+        return urllib.request.urlopen(req, timeout=timeout, context=_get_ssl_context())
+
+    try:
+        resp_cm = _open_stream(include_tools=bool(tools))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")
+        detail = _extract_error_detail(err_body)
+        if tools and exc.code == 400 and (
+            "tool" in detail.lower() or "function" in detail.lower()
+        ):
+            try:
+                resp_cm = _open_stream(include_tools=False)
+            except urllib.error.HTTPError as retry_exc:
+                retry_body = retry_exc.read().decode("utf-8", errors="ignore")
+                retry_detail = _extract_error_detail(retry_body)
+                mapped = retry_exc.code if retry_exc.code in (400, 401, 403, 404, 429) else 502
+                raise LLMError(f"LLM API error ({retry_exc.code}): {retry_detail}", status_code=mapped) from retry_exc
+        else:
+            mapped = exc.code if exc.code in (400, 401, 403, 404, 429) else 502
+            raise LLMError(f"LLM API error ({exc.code}): {detail}", status_code=mapped) from exc
+    except urllib.error.URLError as exc:
+        raise LLMError(f"Could not reach LLM endpoint ({url}): {exc.reason}", status_code=502) from exc
+    except Exception as exc:
+        raise LLMError(f"Unexpected LLM request failure: {exc}", status_code=502) from exc
+
+    full_content_parts: List[str] = []
+    tool_acc: Dict[int, Dict[str, Any]] = {}
+
+    with resp_cm as resp:
+        if not hasattr(resp, "readline"):
+            raw = resp.read()
+            raw_text = raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            parsed = json.loads(raw_text)
+            msg = parsed["choices"][0]["message"]
+            content = str(msg.get("content") or "")
+            tool_calls = _normalize_tool_calls(msg.get("tool_calls"))
+            if content:
+                yield {"type": "token", "content": content}
+            yield {"type": "finish", "content": content, "tool_calls": tool_calls}
+            return
+
+        first_line_checked = False
+        while True:
+            raw_line = resp.readline()
+            if not raw_line:
+                break
+            line = (
+                raw_line.decode("utf-8", errors="ignore")
+                if isinstance(raw_line, (bytes, bytearray))
+                else str(raw_line)
+            ).strip()
+            if not line:
+                continue
+
+            if not first_line_checked:
+                first_line_checked = True
+                if line.startswith("{"):
+                    rest = resp.read()
+                    rest_text = (
+                        rest.decode("utf-8", errors="ignore")
+                        if isinstance(rest, (bytes, bytearray))
+                        else str(rest)
+                    )
+                    parsed = json.loads(line + rest_text)
+                    msg = parsed["choices"][0]["message"]
+                    content = str(msg.get("content") or "")
+                    tool_calls = _normalize_tool_calls(msg.get("tool_calls"))
+                    if content:
+                        yield {"type": "token", "content": content}
+                    yield {"type": "finish", "content": content, "tool_calls": tool_calls}
+                    return
+
+            if line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data_str)
+            except Exception:
+                continue
+
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            choice = choices[0]
+            delta = choice.get("delta") or {}
+
+            if isinstance(delta.get("content"), str) and delta["content"]:
+                tok = delta["content"]
+                full_content_parts.append(tok)
+                yield {"type": "token", "content": tok}
+
+            if isinstance(delta.get("tool_calls"), list):
+                for tc in delta["tool_calls"]:
+                    if not isinstance(tc, dict):
+                        continue
+                    idx = int(tc.get("index", 0))
+                    entry = tool_acc.setdefault(
+                        idx,
+                        {
+                            "id": "",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        },
+                    )
+                    if tc.get("id"):
+                        entry["id"] = str(tc["id"])
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        entry["function"]["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        entry["function"]["arguments"] += str(fn["arguments"])
+
+            # Support providers that send full message inside a chunk
+            if not delta and isinstance(choice.get("message"), dict):
+                msg = choice["message"]
+                if isinstance(msg.get("content"), str) and msg["content"]:
+                    full_content_parts.append(msg["content"])
+                    yield {"type": "token", "content": msg["content"]}
+                if isinstance(msg.get("tool_calls"), list):
+                    for idx, tc in enumerate(_normalize_tool_calls(msg["tool_calls"])):
+                        tool_acc[idx] = tc
+
+    final_tool_calls: List[Dict[str, Any]] = []
+    for idx in sorted(tool_acc.keys()):
+        tc = tool_acc[idx]
+        if tc["function"]["name"]:
+            if not tc["id"]:
+                tc["id"] = f"call_{idx + 1}"
+            final_tool_calls.append(tc)
+
+    yield {
+        "type": "finish",
+        "content": "".join(full_content_parts),
+        "tool_calls": final_tool_calls,
+    }
 
 
 def create_embeddings(

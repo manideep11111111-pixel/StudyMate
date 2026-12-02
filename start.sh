@@ -64,7 +64,28 @@ start_backend() {
     ensure_backend_deps
     echo "🐍 Starting Python FastAPI Backend on http://localhost:8080..."
     cd "$DIR/backend"
-    python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
+    python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload --reload-dir "$DIR/backend/app"
+}
+
+wait_for_backend() {
+    local pid="$1"
+    local attempts=0
+    local max_attempts=60
+    while [ "$attempts" -lt "$max_attempts" ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "❌ Backend process exited unexpectedly. Logs:"
+            tail -n 30 /tmp/studymate-backend.log || true
+            return 1
+        fi
+        if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2).read()" >/dev/null 2>&1; then
+            echo "✅ Backend is ready on http://127.0.0.1:8080"
+            return 0
+        fi
+        attempts=$((attempts + 1))
+        sleep 0.5
+    done
+    echo "⚠️  Backend did not respond to /health within 30s; continuing anyway. Check /tmp/studymate-backend.log."
+    return 0
 }
 
 case "$MODE" in
@@ -81,12 +102,14 @@ case "$MODE" in
         ensure_env
         ensure_backend_deps
         ensure_frontend_deps
+        stop_servers
         echo "Starting StudyMate AI full platform..."
         echo "1. Launching Python FastAPI backend on port 8080..."
-        python3 -m uvicorn app.main:app --app-dir "$DIR/backend" --host 127.0.0.1 --port 8080 --reload > /tmp/studymate-backend.log 2>&1 &
+        python3 -m uvicorn app.main:app --app-dir "$DIR/backend" --host 127.0.0.1 --port 8080 --reload --reload-dir "$DIR/backend/app" > /tmp/studymate-backend.log 2>&1 &
         BACKEND_PID=$!
         trap "echo 'Shutting down services...'; pkill -P $BACKEND_PID 2>/dev/null || true; kill $BACKEND_PID 2>/dev/null || true; exit" SIGINT SIGTERM EXIT
 
+        wait_for_backend "$BACKEND_PID"
         echo "2. Launching React Web Application on port 5173..."
         cd "$DIR/frontend"
         npm run dev
