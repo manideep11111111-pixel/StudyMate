@@ -24,15 +24,20 @@ async def _asgi_call(app, method: str, path: str, body=None, headers=None):
     for k, v in (headers or {}).items():
         raw_headers.append((k.lower().encode("ascii"), v.encode("utf-8")))
 
+    if "?" in path:
+        clean_path, query_str = path.split("?", 1)
+    else:
+        clean_path, query_str = path, ""
+
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
         "method": method.upper(),
         "scheme": "http",
-        "path": path,
-        "raw_path": path.encode("ascii"),
-        "query_string": b"",
+        "path": clean_path,
+        "raw_path": clean_path.encode("ascii"),
+        "query_string": query_str.encode("ascii"),
         "headers": raw_headers,
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
@@ -313,6 +318,103 @@ class BackendAPITests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(progress["totalQuizzesTaken"], 0)
             self.assertGreater(len(progress["recentActivities"]), 0)
+
+    def test_multi_session_new_chat_and_history(self):
+        def fake_urlopen(req, timeout=45, context=None):
+            payload = json.loads(req.data.decode("utf-8"))
+            sys_prompt = payload["messages"][0]["content"]
+            user_prompt = payload["messages"][-1]["content"]
+            if "Coordinator router" in sys_prompt:
+                content = json.dumps({"agent": "TUTOR", "reason": "Test routing"})
+            else:
+                turn_count = len(payload["messages"]) - 1
+                content = f"REPLY({turn_count}): {user_prompt}"
+            return FakeHTTPResponse(
+                {
+                    "id": "chatcmpl-session-test",
+                    "choices": [{"message": {"role": "assistant", "content": content}}],
+                }
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "LLM_BASE_URL": "https://api.groq.com/openai/v1",
+                "LLM_API_KEY": "gsk_test_secret_123",
+                "LLM_MODEL": "llama-3.3-70b-versatile",
+            },
+            clear=False,
+        ), patch.object(self.llm, "load_env_files", return_value=None), patch(
+            "urllib.request.urlopen", side_effect=fake_urlopen
+        ):
+            # 1. First chat creates a session automatically
+            code, first = self.request(
+                "POST",
+                "/api/coordinator/chat",
+                {"message": "What is virtual memory paging?"},
+                token=self.token,
+            )
+            self.assertEqual(code, 200)
+            s1_id = first["sessionId"]
+            self.assertTrue(s1_id)
+            self.assertEqual(first["session"]["title"], "What is virtual memory paging?")
+
+            # 2. Start a New Chat session explicitly and send a message
+            code, s2 = self.request(
+                "POST",
+                "/api/coordinator/sessions",
+                {"title": "New chat"},
+                token=self.token,
+            )
+            self.assertEqual(code, 200)
+            s2_id = s2["id"]
+            self.assertNotEqual(s1_id, s2_id)
+
+            code, second = self.request(
+                "POST",
+                "/api/coordinator/chat",
+                {"message": "Explain Dijkstra shortest path", "sessionId": s2_id},
+                token=self.token,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(second["sessionId"], s2_id)
+            self.assertEqual(second["session"]["title"], "Explain Dijkstra shortest path")
+            # New session should have only 1 user turn (not prior session's history)
+            self.assertTrue(second["content"].startswith("REPLY(1):"))
+
+            # 3. Verify sessions list and per-session history isolation
+            code, sessions = self.request("GET", "/api/coordinator/sessions", token=self.token)
+            self.assertEqual(code, 200)
+            session_ids = [s["id"] for s in sessions]
+            self.assertIn(s1_id, session_ids)
+            self.assertIn(s2_id, session_ids)
+
+            code, hist1 = self.request(
+                "GET", f"/api/coordinator/history?session_id={s1_id}", token=self.token
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(len(hist1), 2)
+            self.assertEqual(hist1[0]["content"], "What is virtual memory paging?")
+
+            code, hist2 = self.request(
+                "GET", f"/api/coordinator/history?session_id={s2_id}", token=self.token
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(len(hist2), 2)
+            self.assertEqual(hist2[0]["content"], "Explain Dijkstra shortest path")
+
+            # 4. Delete session 2 and verify session 1 remains
+            code, del_res = self.request(
+                "DELETE", f"/api/coordinator/sessions/{s2_id}", token=self.token
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(del_res["status"], "deleted")
+
+            code, remaining = self.request("GET", "/api/coordinator/sessions", token=self.token)
+            self.assertEqual(code, 200)
+            remaining_ids = [s["id"] for s in remaining]
+            self.assertIn(s1_id, remaining_ids)
+            self.assertNotIn(s2_id, remaining_ids)
 
 
 if __name__ == "__main__":

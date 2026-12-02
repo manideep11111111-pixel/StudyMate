@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { SettingsIcon, SparklesIcon, CheckCircleIcon } from './Icons';
+import { SettingsIcon, CheckCircleIcon, CloseIcon } from './Icons';
 import {
   clearStoredConfig,
   getServerLLMConfig,
@@ -28,7 +28,7 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
       setSavedMessage(false);
       onConfigSaved?.(getStoredConfig());
       onClose();
-    }, 500);
+    }, 450);
   };
 
   const handleReset = () => {
@@ -38,123 +38,120 @@ export default function SettingsModal({ isOpen, onClose, onConfigSaved }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-      <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in duration-200">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center space-x-2.5">
-            <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-              <SettingsIcon className="w-5 h-5" />
-            </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+      <div className="bg-desk-800 border border-hairline-strong rounded-2xl max-w-lg w-full p-6 shadow-modal space-y-5 animate-desk-enter">
+        <div className="flex items-center justify-between border-b border-hairline pb-4">
+          <div className="flex items-center gap-3">
+            <SettingsIcon className="w-4 h-4 text-accent shrink-0" />
             <div>
-              <h2 className="text-base font-bold text-slate-100">OpenAI-Compatible LLM Settings</h2>
-              <p className="text-xs text-slate-400">Configured via backend .env (with optional overrides)</p>
+              <h2 className="text-base font-medium text-ink-primary">LLM settings</h2>
+              <p className="text-xs text-ink-secondary">
+                Configured via backend .env with optional local overrides
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-200 text-lg p-1"
+            aria-label="Close settings"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-ink-muted hover:text-ink-primary hover:bg-desk-700 transition-colors duration-150 ease-desk"
           >
-            ✕
+            <CloseIcon className="w-4 h-4" />
           </button>
         </div>
 
         {/* Backend .env Status */}
         <div
-          className={`p-3.5 rounded-2xl border text-xs space-y-1.5 ${
+          className={`p-4 rounded-xl border text-xs space-y-2 ${
             serverConfig?.configured
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              ? 'bg-desk-950 border-hairline border-l-2 border-l-semantic-positive'
+              : 'bg-desk-950 border-hairline border-l-2 border-l-accent'
           }`}
         >
-          <div className="font-semibold flex items-center justify-between">
+          <div className="font-medium flex items-center justify-between gap-2 text-ink-primary">
             <span>
-              Backend <code>.env</code> Status:{' '}
-              {serverConfig?.configured ? 'Configured & Active' : 'API Key Missing'}
+              Backend .env:{' '}
+              {serverConfig?.configured ? 'Configured' : 'API key missing'}
             </span>
             {serverConfig?.provider && (
-              <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-900/70 border border-slate-700">
+              <span className="font-mono text-xs text-ink-secondary">
                 {serverConfig.provider}
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-300 space-y-0.5 font-mono">
+          <div className="text-xs text-ink-secondary space-y-1 font-mono">
             <div>Base URL: {serverConfig?.baseUrl || 'Not set'}</div>
             <div>Model: {serverConfig?.model || 'Not set'}</div>
           </div>
           {!serverConfig?.configured && (
-            <p className="text-[11px] text-amber-300 pt-1">
-              Set <code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>, and <code>LLM_MODEL</code> in{' '}
-              <code>.env</code> (e.g. Groq) or enter an override below.
+            <p className="text-xs text-accent pt-1">
+              Set LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL in .env or enter an override below.
             </p>
           )}
         </div>
 
         <form onSubmit={handleSave} className="space-y-4 text-xs">
           <div>
-            <label className="block text-slate-300 font-medium mb-1">
-              Optional Base URL Override
+            <label className="block text-ink-secondary font-medium mb-1.5">
+              Base URL override
             </label>
             <input
               type="url"
               placeholder={serverConfig?.baseUrl || 'https://api.groq.com/openai/v1'}
               value={config.baseUrl}
               onChange={(e) => setConfig({ ...config, baseUrl: e.target.value })}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+              className="w-full h-10 bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 text-ink-primary placeholder-ink-muted focus:outline-none font-mono transition-colors duration-150 ease-desk"
             />
           </div>
 
           <div>
-            <label className="block text-slate-300 font-medium mb-1">
-              Optional API Key Override
+            <label className="block text-ink-secondary font-medium mb-1.5">
+              API key override
             </label>
             <input
               type="password"
               placeholder="Leave blank to use .env LLM_API_KEY"
               value={config.apiKey}
               onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+              className="w-full h-10 bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 text-ink-primary placeholder-ink-muted focus:outline-none font-mono transition-colors duration-150 ease-desk"
             />
           </div>
 
           <div>
-            <label className="block text-slate-300 font-medium mb-1">
-              Optional Model Override
+            <label className="block text-ink-secondary font-medium mb-1.5">
+              Model override
             </label>
             <input
               type="text"
               placeholder={serverConfig?.model || 'llama-3.3-70b-versatile'}
               value={config.model}
               onChange={(e) => setConfig({ ...config, model: e.target.value })}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-200 focus:outline-none focus:border-indigo-500 font-mono"
+              className="w-full h-10 bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 text-ink-primary placeholder-ink-muted focus:outline-none font-mono transition-colors duration-150 ease-desk"
             />
           </div>
 
-          <div className="pt-2 flex items-center justify-between">
+          <div className="pt-2 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={handleReset}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
+              className="h-9 px-3 rounded-lg bg-desk-700 hover:bg-desk-600 border border-hairline text-ink-secondary hover:text-ink-primary text-xs font-medium transition-colors duration-150 ease-desk"
             >
-              Use .env Defaults
+              Use .env defaults
             </button>
-            <div className="flex items-center space-x-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                className="h-9 px-4 rounded-lg bg-desk-700 hover:bg-desk-600 border border-hairline text-ink-primary text-xs font-medium transition-colors duration-150 ease-desk"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-90 text-white text-xs font-semibold shadow-md shadow-indigo-500/20 flex items-center space-x-1.5"
+                className="h-9 px-4 rounded-lg bg-ink-primary hover:bg-white text-desk-950 text-xs font-medium shadow-inset-top flex items-center gap-1.5 transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98]"
               >
-                {savedMessage ? (
-                  <CheckCircleIcon className="w-4 h-4 text-emerald-300" />
-                ) : (
-                  <SparklesIcon className="w-4 h-4" />
-                )}
-                <span>{savedMessage ? 'Saved!' : 'Save Overrides'}</span>
+                {savedMessage && <CheckCircleIcon className="w-4 h-4 text-semantic-positive" />}
+                <span>{savedMessage ? 'Saved' : 'Save'}</span>
               </button>
             </div>
           </div>

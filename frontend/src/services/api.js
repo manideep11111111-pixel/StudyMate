@@ -197,11 +197,11 @@ export const changeUserPassword = async (currentPassword, newPassword) => {
   return await res.json();
 };
 
-// ----------------- Chat & History ----------------- //
+// ----------------- Chat Sessions & History ----------------- //
 
-export const getChatHistory = async () => {
+export const listChatSessions = async () => {
   try {
-    const res = await authFetch(`${API_BASE}/coordinator/history`, {
+    const res = await authFetch(`${API_BASE}/coordinator/sessions`, {
       headers: getAuthHeaders(),
     });
     if (res.ok) {
@@ -211,8 +211,48 @@ export const getChatHistory = async () => {
   return [];
 };
 
-export const clearChatHistory = async () => {
-  const res = await authFetch(`${API_BASE}/coordinator/history`, {
+export const createChatSession = async (title = 'New chat', documentId = null) => {
+  const res = await authFetch(`${API_BASE}/coordinator/sessions`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ title, documentId }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Failed to create chat session.'));
+  }
+  return await res.json();
+};
+
+export const deleteChatSession = async (sessionId) => {
+  const res = await authFetch(
+    `${API_BASE}/coordinator/sessions/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, 'Failed to delete chat session.'));
+  }
+  return true;
+};
+
+export const getChatHistory = async (sessionId = null) => {
+  try {
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    const res = await authFetch(`${API_BASE}/coordinator/history${query}`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (e) {}
+  return [];
+};
+
+export const clearChatHistory = async (sessionId = null) => {
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+  const res = await authFetch(`${API_BASE}/coordinator/history${query}`, {
     method: 'DELETE',
     headers: getAuthHeaders(),
   });
@@ -222,7 +262,12 @@ export const clearChatHistory = async () => {
   return true;
 };
 
-export const sendCoordinatorMessage = async (message, chatHistory = [], activeDocId = null) => {
+export const sendCoordinatorMessage = async (
+  message,
+  chatHistory = [],
+  activeDocId = null,
+  sessionId = null
+) => {
   const config = getStoredConfig();
   const res = await authFetch(`${API_BASE}/coordinator/chat`, {
     method: 'POST',
@@ -234,6 +279,7 @@ export const sendCoordinatorMessage = async (message, chatHistory = [], activeDo
       message,
       history: chatHistory,
       documentId: activeDocId,
+      sessionId,
       config,
     }),
   });

@@ -210,9 +210,20 @@ def init_db() -> None:
             )
             """,
             f"""
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id TEXT PRIMARY KEY,
+                {seq_col}user_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT 'New chat',
+                document_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            f"""
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id TEXT PRIMARY KEY,
                 {seq_col}user_id TEXT NOT NULL,
+                session_id TEXT,
                 role TEXT NOT NULL,
                 agent TEXT,
                 delegated_to TEXT,
@@ -272,6 +283,7 @@ def init_db() -> None:
             )
             """,
             "CREATE INDEX IF NOT EXISTS idx_docs_user ON documents(user_id)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_sessions_user ON chat_sessions(user_id, updated_at)",
             "CREATE INDEX IF NOT EXISTS idx_chat_user ON chat_messages(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_quizzes_user ON quizzes(user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS idx_plans_user ON study_plans(user_id, created_at)",
@@ -283,7 +295,8 @@ def init_db() -> None:
 
         if conn.is_pg:
             conn.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS embeddings_json TEXT")
-            for tbl in ("documents", "chat_messages", "quizzes", "study_plans"):
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS session_id TEXT")
+            for tbl in ("documents", "chat_sessions", "chat_messages", "quizzes", "study_plans"):
                 conn.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS seq BIGSERIAL")
         else:
             # Migrate existing SQLite documents table if embeddings_json column is missing
@@ -293,6 +306,16 @@ def init_db() -> None:
             ]
             if "embeddings_json" not in cols:
                 conn.execute("ALTER TABLE documents ADD COLUMN embeddings_json TEXT")
+            chat_cols = [
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
+            ]
+            if "session_id" not in chat_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN session_id TEXT")
+
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id, created_at)"
+        )
 
         # Seed default demo student account if absent
         demo = conn.execute(
@@ -584,7 +607,147 @@ def delete_document(doc_id: str, user_id: Optional[str] = None) -> bool:
         return cur.rowcount > 0
 
 
-# ----------------- Chat History ----------------- #
+# ----------------- Chat Sessions & History ----------------- #
+def _derive_session_title(text: str) -> str:
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return "New chat"
+    if len(cleaned) <= 48:
+        return cleaned
+    return cleaned[:45].rstrip() + "..."
+
+
+def _migrate_legacy_messages(conn: _DBConn, user_id: str) -> None:
+    """Attach any pre-session chat_messages rows for user_id to a legacy session."""
+    order_col = _order_column(conn)
+    orphan = conn.execute(
+        f"""
+        SELECT id, content, document_id, created_at FROM chat_messages
+        WHERE user_id = ? AND (session_id IS NULL OR session_id = '')
+        ORDER BY {order_col} ASC
+        LIMIT 1
+        """,
+        (user_id,),
+    ).fetchone()
+    if not orphan:
+        return
+
+    legacy_id = f"chat_{uuid.uuid4().hex[:10]}"
+    now = _now_iso()
+    title = _derive_session_title(orphan["content"])
+    conn.execute(
+        """
+        INSERT INTO chat_sessions (id, user_id, title, document_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (legacy_id, user_id, title, orphan["document_id"], orphan["created_at"] or now, now),
+    )
+    conn.execute(
+        """
+        UPDATE chat_messages
+        SET session_id = ?
+        WHERE user_id = ? AND (session_id IS NULL OR session_id = '')
+        """,
+        (legacy_id, user_id),
+    )
+
+
+def create_chat_session(
+    user_id: str,
+    title: str = "New chat",
+    document_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    session_id = f"chat_{uuid.uuid4().hex[:10]}"
+    now = _now_iso()
+    clean_title = _derive_session_title(title) if title and title.strip() else "New chat"
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO chat_sessions (id, user_id, title, document_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (session_id, user_id, clean_title, document_id, now, now),
+        )
+    return {
+        "id": session_id,
+        "userId": user_id,
+        "title": clean_title,
+        "documentId": document_id,
+        "messageCount": 0,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+
+
+def get_chat_session(user_id: str, session_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        _migrate_legacy_messages(conn, user_id)
+        row = conn.execute(
+            "SELECT * FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (session_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        cnt_row = conn.execute(
+            "SELECT COUNT(*) AS c FROM chat_messages WHERE session_id = ? AND user_id = ?",
+            (session_id, user_id),
+        ).fetchone()
+        return {
+            "id": row["id"],
+            "userId": row["user_id"],
+            "title": row["title"],
+            "documentId": row["document_id"],
+            "messageCount": int(cnt_row["c"]) if cnt_row else 0,
+            "createdAt": row["created_at"],
+            "updatedAt": row["updated_at"],
+        }
+
+
+def list_chat_sessions(user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        _migrate_legacy_messages(conn, user_id)
+        order_col = _order_column(conn)
+        rows = conn.execute(
+            f"""
+            SELECT s.id, s.user_id, s.title, s.document_id, s.created_at, s.updated_at,
+                   COUNT(m.id) AS message_count
+            FROM chat_sessions s
+            LEFT JOIN chat_messages m
+              ON m.session_id = s.id AND m.user_id = s.user_id
+            WHERE s.user_id = ?
+            GROUP BY s.id, s.user_id, s.title, s.document_id, s.created_at, s.updated_at, s.{order_col}
+            ORDER BY s.updated_at DESC, s.{order_col} DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "userId": r["user_id"],
+                "title": r["title"],
+                "documentId": r["document_id"],
+                "messageCount": int(r["message_count"] or 0),
+                "createdAt": r["created_at"],
+                "updatedAt": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+
+def delete_chat_session(user_id: str, session_id: str) -> bool:
+    with get_connection() as conn:
+        conn.execute(
+            "DELETE FROM chat_messages WHERE session_id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
+        cur = conn.execute(
+            "DELETE FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
 def save_chat_message(
     user_id: str,
     role: str,
@@ -595,22 +758,54 @@ def save_chat_message(
     coordinator_note: Optional[str] = None,
     document_id: Optional[str] = None,
     timestamp: Optional[str] = None,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     msg_id = f"msg_{uuid.uuid4().hex[:10]}"
     ts = timestamp or datetime.datetime.now().strftime("%I:%M %p")
     created_at = _now_iso()
     with get_connection() as conn:
+        if session_id:
+            existing = conn.execute(
+                "SELECT id, title, document_id FROM chat_sessions WHERE id = ? AND user_id = ?",
+                (session_id, user_id),
+            ).fetchone()
+            if not existing:
+                initial_title = _derive_session_title(content) if role == "user" else "New chat"
+                conn.execute(
+                    """
+                    INSERT INTO chat_sessions (id, user_id, title, document_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (session_id, user_id, initial_title, document_id, created_at, created_at),
+                )
+            else:
+                new_title = (
+                    _derive_session_title(content)
+                    if role == "user" and existing["title"] == "New chat"
+                    else existing["title"]
+                )
+                new_doc_id = document_id if document_id is not None else existing["document_id"]
+                conn.execute(
+                    """
+                    UPDATE chat_sessions
+                    SET title = ?, document_id = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (new_title, new_doc_id, created_at, session_id, user_id),
+                )
+
         conn.execute(
             """
             INSERT INTO chat_messages (
-                id, user_id, role, agent, delegated_to, delegation_reason,
+                id, user_id, session_id, role, agent, delegated_to, delegation_reason,
                 coordinator_note, content, document_id, timestamp, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 msg_id,
                 user_id,
+                session_id,
                 role,
                 agent,
                 delegated_to,
@@ -627,6 +822,7 @@ def save_chat_message(
     return {
         "id": msg_id,
         "userId": user_id,
+        "sessionId": session_id,
         "role": role,
         "agent": agent,
         "delegatedTo": delegated_to,
@@ -638,24 +834,58 @@ def save_chat_message(
     }
 
 
-def get_chat_history(user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+def get_chat_history(
+    user_id: str,
+    limit: int = 100,
+    session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     with get_connection() as conn:
+        _migrate_legacy_messages(conn, user_id)
         order_col = _order_column(conn)
-        rows = conn.execute(
-            f"""
-            SELECT * FROM (
-                SELECT {order_col} AS _rid, * FROM chat_messages
+        target_session_id = session_id
+        if target_session_id is None:
+            latest = conn.execute(
+                f"""
+                SELECT id FROM chat_sessions
                 WHERE user_id = ?
-                ORDER BY {order_col} DESC
-                LIMIT ?
-            ) AS sub
-            ORDER BY _rid ASC
-            """,
-            (user_id, limit),
-        ).fetchall()
+                ORDER BY updated_at DESC, {order_col} DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone()
+            target_session_id = latest["id"] if latest else None
+
+        if target_session_id:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM (
+                    SELECT {order_col} AS _rid, * FROM chat_messages
+                    WHERE user_id = ? AND session_id = ?
+                    ORDER BY {order_col} DESC
+                    LIMIT ?
+                ) AS sub
+                ORDER BY _rid ASC
+                """,
+                (user_id, target_session_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM (
+                    SELECT {order_col} AS _rid, * FROM chat_messages
+                    WHERE user_id = ?
+                    ORDER BY {order_col} DESC
+                    LIMIT ?
+                ) AS sub
+                ORDER BY _rid ASC
+                """,
+                (user_id, limit),
+            ).fetchall()
+
         return [
             {
                 "id": r["id"],
+                "sessionId": r["session_id"],
                 "role": r["role"],
                 "agent": r["agent"] or "COORDINATOR",
                 "delegatedTo": r["delegated_to"],
@@ -669,9 +899,16 @@ def get_chat_history(user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         ]
 
 
-def clear_chat_history(user_id: str) -> int:
+def clear_chat_history(user_id: str, session_id: Optional[str] = None) -> int:
     with get_connection() as conn:
+        if session_id:
+            cur = conn.execute(
+                "DELETE FROM chat_messages WHERE user_id = ? AND session_id = ?",
+                (user_id, session_id),
+            )
+            return cur.rowcount
         cur = conn.execute("DELETE FROM chat_messages WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM chat_sessions WHERE user_id = ?", (user_id,))
         return cur.rowcount
 
 

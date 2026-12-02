@@ -3,29 +3,54 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: 'Instrument Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: #161513;
+    color: #efe9de;
   }
 }
 
-/* Custom scrollbars */
+/* Quiet neutral scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(99, 102, 241, 0.4);
-  border-radius: 9999px;
+  background: rgba(239, 233, 222, 0.14);
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.8);
+  background: rgba(239, 233, 222, 0.28);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.35rem 0;
+}
+
+@keyframes deskEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-desk-enter {
+  animation: deskEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

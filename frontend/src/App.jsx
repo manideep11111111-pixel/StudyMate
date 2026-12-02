@@ -121,7 +121,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen bg-desk-900 text-ink-primary flex flex-col md:flex-row selection:bg-accent/30 selection:text-ink-primary">
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -132,7 +132,7 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      <main className="flex-1 overflow-x-hidden">
+      <main className="flex-1 min-w-0 overflow-x-hidden">
         {activeTab === 'chat' && (
           <CoordinatorChat
             documents={documents}

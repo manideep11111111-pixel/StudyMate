@@ -1,12 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  TrendingUpIcon, 
-  FlameIcon, 
-  AwardIcon, 
-  ClockIcon, 
-  LightbulbIcon, 
-  CheckCircleIcon, 
-  BotIcon 
+import {
+  BotIcon,
+  ArrowUpRightIcon,
 } from './Icons';
 import { getProgressData } from '../services/api';
 
@@ -17,12 +12,12 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
   useEffect(() => {
     getProgressData()
       .then(setData)
-      .catch((err) => setError(err?.message || 'Unable to load learning analytics.'));
+      .catch((err) => setError(err?.message || 'Unable to load learning analytics'));
   }, []);
 
   if (error) {
     return (
-      <div className="max-w-3xl mx-auto p-8 text-center text-red-300 text-sm">
+      <div className="max-w-3xl mx-auto p-8 text-center text-semantic-negative text-sm">
         {error}
       </div>
     );
@@ -30,196 +25,199 @@ export default function ProgressDashboard({ onAskTutorForWeakness }) {
 
   if (!data) {
     return (
-      <div className="p-12 text-center text-slate-400">
-        Loading learning analytics & mastery metrics...
+      <div className="p-12 text-center text-sm text-ink-secondary">
+        Loading progress metrics
       </div>
     );
   }
 
-  const weakestSubject =
+  const sortedSubjects =
     data.subjectMastery && data.subjectMastery.length > 0
-      ? [...data.subjectMastery].sort((a, b) => a.mastery - b.mastery)[0]
-      : null;
+      ? [...data.subjectMastery].sort((a, b) => a.mastery - b.mastery)
+      : [];
+
+  const weakestSubject = sortedSubjects[0] || null;
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 animate-desk-enter">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-2xl font-bold text-slate-100">Learning Analytics & Progress</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-violet-500/20 text-violet-300 border border-violet-500/30">
-              Progress Agent
-            </span>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            Real-time diagnostics tracking subject mastery, retention, and personalized weak-area remediation.
-          </p>
-        </div>
+      <div className="border-b border-hairline pb-5">
+        <h1 className="text-2xl sm:text-3xl font-medium text-ink-primary tracking-tight">
+          Progress
+        </h1>
+        <p className="text-sm text-ink-secondary mt-1">
+          Subject mastery, quiz retention, and focus hours
+        </p>
       </div>
 
-      {/* KPI Cards */}
+      {/* Compact Stat Row (numbers only) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Streak */}
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-4 flex items-center space-x-3 shadow-md">
-          <div className="p-3 rounded-xl bg-orange-500/20 text-orange-400 border border-orange-500/30">
-            <FlameIcon className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-[11px] uppercase font-mono tracking-wider text-slate-400">Study Streak</div>
-            <div className="text-xl font-bold text-slate-100">{data.streakDays} Days 🔥</div>
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-5 space-y-2">
+          <div className="text-xs text-ink-secondary">Study streak</div>
+          <div className="text-3xl font-medium font-mono tabular-nums text-ink-primary leading-none">
+            {data.streakDays} {data.streakDays === 1 ? 'day' : 'days'}
           </div>
         </div>
 
-        {/* Quizzes Taken */}
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-4 flex items-center space-x-3 shadow-md">
-          <div className="p-3 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
-            <CheckCircleIcon className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-[11px] uppercase font-mono tracking-wider text-slate-400">Quizzes Taken</div>
-            <div className="text-xl font-bold text-slate-100">{data.totalQuizzesTaken}</div>
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-5 space-y-2">
+          <div className="text-xs text-ink-secondary">Quizzes taken</div>
+          <div className="text-3xl font-medium font-mono tabular-nums text-ink-primary leading-none">
+            {data.totalQuizzesTaken}
           </div>
         </div>
 
-        {/* Average Score */}
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-4 flex items-center space-x-3 shadow-md">
-          <div className="p-3 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            <AwardIcon className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-[11px] uppercase font-mono tracking-wider text-slate-400">Average Score</div>
-            <div className="text-xl font-bold text-emerald-400">{data.averageScore}%</div>
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-5 space-y-2">
+          <div className="text-xs text-ink-secondary">Average score</div>
+          <div className="text-3xl font-medium font-mono tabular-nums text-accent leading-none">
+            {data.averageScore}%
           </div>
         </div>
 
-        {/* Study Hours */}
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-4 flex items-center space-x-3 shadow-md">
-          <div className="p-3 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-            <ClockIcon className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-[11px] uppercase font-mono tracking-wider text-slate-400">Focus Hours</div>
-            <div className="text-xl font-bold text-slate-100">{data.studyHoursCompleted}h</div>
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-5 space-y-2">
+          <div className="text-xs text-ink-secondary">Focus hours</div>
+          <div className="text-3xl font-medium font-mono tabular-nums text-ink-primary leading-none">
+            {data.studyHoursCompleted}h
           </div>
         </div>
       </div>
 
-      {/* Grid: Subject Mastery & Weak Areas vs Activity Stream */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Subject Mastery Radar / Progress Bars */}
-        <div className="lg:col-span-2 bg-slate-800/60 border border-slate-700/80 rounded-2xl p-5 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-            <div className="flex items-center space-x-2">
-              <TrendingUpIcon className="w-5 h-5 text-violet-400" />
-              <h2 className="text-sm font-semibold text-slate-100">Subject Mastery Diagnostics</h2>
+      {/* Main Grid: Wide Mastery Chart + Narrower Recommendations & Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Main Subject Mastery Comparison */}
+        <div className="lg:col-span-8 bg-desk-800 border border-hairline rounded-2xl p-6 space-y-5">
+          <div className="flex items-center justify-between border-b border-hairline pb-4">
+            <div>
+              <h2 className="text-base font-medium text-ink-primary">Subject mastery</h2>
+              <p className="text-xs text-ink-muted mt-0.5">
+                Lowest mastery subject is highlighted for review
+              </p>
             </div>
-            <span className="text-xs text-slate-400">Auto-calculated by Progress Agent</span>
+            <span className="text-xs font-mono tabular-nums text-ink-muted">
+              {data.subjectMastery.length} subjects
+            </span>
           </div>
 
           <div className="space-y-4">
             {data.subjectMastery.length === 0 ? (
-              <div className="p-6 rounded-xl bg-slate-900/60 border border-dashed border-slate-800 text-center text-xs text-slate-400">
-                No subject mastery data recorded yet. Complete a quiz in Quiz Arena or generate a Study Plan to track progress.
+              <div className="p-8 rounded-xl bg-desk-950 border border-dashed border-hairline-strong text-center text-xs text-ink-secondary">
+                No subject mastery data yet. Complete a quiz or study plan to record progress.
               </div>
             ) : (
-              data.subjectMastery.map((subj, idx) => (
-              <div key={idx} className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200">{subj.subject}</span>
-                  <span className="font-mono font-bold text-violet-400">{subj.mastery}%</span>
-                </div>
+              data.subjectMastery.map((subj, idx) => {
+                const isFocus =
+                  weakestSubject && subj.subject === weakestSubject.subject;
 
-                {/* Progress Bar */}
-                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                return (
                   <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      subj.mastery >= 85
-                        ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                        : subj.mastery >= 75
-                        ? 'bg-gradient-to-r from-indigo-500 to-purple-500'
-                        : 'bg-gradient-to-r from-amber-500 to-orange-500'
+                    key={idx}
+                    className={`p-4 rounded-xl bg-desk-950 border border-hairline space-y-3 ${
+                      isFocus ? 'border-l-2 border-l-accent' : ''
                     }`}
-                    style={{ width: `${subj.mastery}%` }}
-                  />
-                </div>
-
-                {/* Weak Topic Tags */}
-                {subj.weakTopics?.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                    <span className="text-slate-400">Areas to Strengthen:</span>
-                    {subj.weakTopics.map((topic, tIdx) => (
-                      <button
-                        key={tIdx}
-                        onClick={() => onAskTutorForWeakness(subj.subject, topic)}
-                        className="px-2 py-0.5 rounded-md bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 transition-colors flex items-center space-x-1"
-                        title="Click to ask Tutor Agent for deep explanation"
+                  >
+                    <div className="flex items-center justify-between gap-4 text-xs">
+                      <span className="font-medium text-ink-primary">{subj.subject}</span>
+                      <span
+                        className={`font-mono tabular-nums font-medium ${
+                          isFocus ? 'text-accent' : 'text-ink-secondary'
+                        }`}
                       >
-                        <span>{topic}</span>
-                        <span className="text-[10px] text-red-400">↗</span>
-                      </button>
-                    ))}
+                        {subj.mastery}%
+                      </span>
+                    </div>
+
+                    <div className="w-full bg-desk-800 h-2 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full w-full origin-left rounded-full transition-transform duration-500 ease-desk ${
+                          isFocus ? 'bg-accent' : 'bg-ink-secondary'
+                        }`}
+                        style={{
+                          transform: `scaleX(${Math.max(0, Math.min(100, subj.mastery)) / 100})`,
+                        }}
+                      />
+                    </div>
+
+                    {subj.weakTopics?.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                        <span className="text-ink-muted">Review:</span>
+                        {subj.weakTopics.map((topic, tIdx) => (
+                          <button
+                            key={tIdx}
+                            type="button"
+                            onClick={() => onAskTutorForWeakness(subj.subject, topic)}
+                            className="h-7 px-2.5 rounded-md bg-desk-800 hover:bg-desk-700 border border-hairline text-ink-secondary hover:text-ink-primary transition-colors duration-150 ease-desk inline-flex items-center gap-1"
+                            title="Ask Tutor for explanation"
+                          >
+                            <span>{topic}</span>
+                            <ArrowUpRightIcon className="w-3.5 h-3.5 text-ink-muted" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            ))
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Right Column: Recommendations & Recent Activity */}
-        <div className="space-y-6">
-          {/* Recommendation Spotlight */}
-          <div className="bg-gradient-to-br from-cyan-950/40 via-slate-900 to-slate-900 border border-cyan-500/30 rounded-2xl p-5 space-y-3">
-            <div className="flex items-center space-x-2 text-cyan-400">
-              <LightbulbIcon className="w-5 h-5" />
-              <h3 className="text-sm font-bold">Recommendation Agent</h3>
-            </div>
+        {/* Right Column: Focus Next & Recent Activity */}
+        <div className="lg:col-span-4 space-y-6">
+          <div className="bg-desk-800 border border-hairline border-l-2 border-l-accent rounded-2xl p-5 space-y-3">
+            <h3 className="text-sm font-medium text-ink-primary">Focus next</h3>
             {weakestSubject ? (
               <>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Based on your recorded metrics, <strong>{weakestSubject.subject}</strong> currently stands at{' '}
-                  <strong>{weakestSubject.mastery}%</strong> mastery. Ask the Tutor Agent for a targeted review.
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  <span className="text-ink-primary font-medium">
+                    {weakestSubject.subject}
+                  </span>{' '}
+                  is at{' '}
+                  <span className="font-mono tabular-nums text-accent">
+                    {weakestSubject.mastery}%
+                  </span>{' '}
+                  mastery. Start a targeted review with the tutor.
                 </p>
                 <button
+                  type="button"
                   onClick={() =>
                     onAskTutorForWeakness(
                       weakestSubject.subject,
                       weakestSubject.weakTopics?.[0] || 'Core Concepts'
                     )
                   }
-                  className="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shadow-md shadow-cyan-500/20 transition-all flex items-center justify-center space-x-2"
+                  className="w-full h-9 rounded-lg bg-ink-primary hover:bg-white text-desk-950 text-xs font-medium shadow-inset-top transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98] flex items-center justify-center gap-2"
                 >
                   <BotIcon className="w-4 h-4" />
-                  <span>Launch Tutor Explanation</span>
+                  <span>Review with Tutor</span>
                 </button>
               </>
             ) : (
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Take a quiz in <strong>Quiz Arena</strong> or start a chat with the <strong>AI Study Assistant</strong> to unlock personalized recommendations based on your real performance.
+              <p className="text-xs text-ink-secondary leading-relaxed">
+                Complete a quiz or start a conversation in Study Assistant to unlock tailored topic recommendations.
               </p>
             )}
           </div>
 
-          {/* Recent Activity Log */}
-          <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-5 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Recent Learning Stream
-            </h3>
-            <div className="space-y-2 text-xs">
+          <div className="bg-desk-800 border border-hairline rounded-2xl p-5 space-y-3">
+            <h3 className="text-sm font-medium text-ink-primary">Recent activity</h3>
+            <div className="divide-y divide-hairline text-xs">
               {(data.recentActivities || []).length === 0 ? (
-                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-slate-400 text-center">
-                  No recent learning activity yet.
+                <div className="py-4 text-ink-muted text-center">
+                  No recent learning activity yet
                 </div>
               ) : (
                 data.recentActivities.map((act) => (
-                  <div key={act.id} className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between">
-                    <div>
-                      <div className="font-medium text-slate-200">{act.title}</div>
-                      <div className="text-[10px] text-slate-400">{act.time}</div>
+                  <div
+                    key={act.id}
+                    className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-ink-primary truncate">
+                        {act.title}
+                      </div>
+                      <div className="text-xs text-ink-muted mt-0.5">{act.time}</div>
                     </div>
                     {act.score && (
-                      <span className="font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      <span className="font-mono tabular-nums text-xs text-semantic-positive shrink-0">
                         {act.score}
                       </span>
                     )}

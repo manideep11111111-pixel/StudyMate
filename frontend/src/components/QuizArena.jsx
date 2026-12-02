@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
-import { 
-  CheckCircleIcon, 
-  SparklesIcon, 
-  AwardIcon, 
-  RefreshCwIcon, 
-  PlayIcon 
+import {
+  CheckCircleIcon,
+  AwardIcon,
+  RefreshCwIcon,
+  PlayIcon,
+  LoaderIcon,
 } from './Icons';
 import { generateQuiz, submitQuizResult } from '../services/api';
+
+const DIFFICULTY_LABELS = {
+  easy: 'Fundamentals',
+  medium: 'Intermediate',
+  hard: 'Advanced',
+};
 
 export default function QuizArena() {
   const [topic, setTopic] = useState('Computer Systems & Algorithms');
@@ -16,7 +22,6 @@ export default function QuizArena() {
   const [error, setError] = useState('');
   const [quiz, setQuiz] = useState(null);
 
-  // Quiz Execution State
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [revealed, setRevealed] = useState({});
@@ -35,7 +40,7 @@ export default function QuizArena() {
       const generated = await generateQuiz(topic, numQuestions, difficulty);
       setQuiz(generated);
     } catch (err) {
-      setError(err?.message || 'Failed to generate quiz from the LLM API.');
+      setError(err?.message || 'Failed to generate quiz');
     } finally {
       setLoading(false);
     }
@@ -55,7 +60,7 @@ export default function QuizArena() {
     setQuizFinished(true);
     try {
       if (typeof window !== 'undefined' && window.confetti) {
-        window.confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
+        window.confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
       }
     } catch (e) {}
 
@@ -89,82 +94,85 @@ export default function QuizArena() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
+    <div className="max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 animate-desk-enter">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-hairline pb-5">
         <div>
-          <div className="flex items-center space-x-2">
-            <h1 className="text-2xl font-bold text-slate-100">Interactive Quiz Arena</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-amber-500/20 text-amber-300 border border-amber-500/30">
-              Quiz Agent
-            </span>
-          </div>
-          <p className="text-sm text-slate-400 mt-1">
-            Generate customized practice challenges, evaluate recall with instant feedback, and diagnose learning gaps.
+          <h1 className="text-2xl sm:text-3xl font-medium text-ink-primary tracking-tight">
+            Quiz Arena
+          </h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            Generate practice questions, check answers as you go, and record scores
           </p>
         </div>
 
         {quiz && !quizFinished && (
           <button
+            type="button"
             onClick={() => setQuiz(null)}
-            className="text-xs text-slate-400 hover:text-slate-200 flex items-center space-x-1"
+            className="h-9 px-3 rounded-lg bg-desk-800 border border-hairline text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1.5 transition-colors duration-150 ease-desk self-start md:self-auto"
           >
             <RefreshCwIcon className="w-3.5 h-3.5" />
-            <span>Change Topic</span>
+            <span>Change topic</span>
           </button>
         )}
       </div>
 
       {!quiz ? (
-        /* Quiz Generation Form */
-        <div className="bg-slate-800/60 border border-slate-700 rounded-2xl p-6 max-w-xl mx-auto space-y-5">
-          <div className="flex items-center space-x-2 border-b border-slate-700 pb-3">
-            <SparklesIcon className="w-5 h-5 text-amber-400" />
-            <h2 className="text-sm font-semibold text-slate-200">Generate New Quiz</h2>
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-6 max-w-2xl space-y-5">
+          <div className="border-b border-hairline pb-3">
+            <h2 className="text-sm font-medium text-ink-primary">New quiz</h2>
           </div>
 
           <form onSubmit={handleStartQuiz} className="space-y-4 text-xs">
             {error && (
-              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+              <div className="p-3 rounded-xl bg-semantic-negative/10 border border-semantic-negative/30 text-semantic-negative text-xs">
                 {error}
               </div>
             )}
+
             <div>
-              <label className="block text-slate-300 mb-1 font-medium">Topic or Conceptual Focus</label>
+              <label className="block text-ink-secondary mb-1.5 font-medium">
+                Topic or concept
+              </label>
               <input
                 type="text"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="e.g. Operating System Deadlocks, Dynamic Programming, TCP/IP"
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-200 focus:outline-none focus:border-amber-500"
+                placeholder="Operating System Deadlocks, Dynamic Programming, TCP/IP"
+                className="w-full h-10 bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 text-ink-primary placeholder-ink-muted focus:outline-none transition-colors duration-150 ease-desk"
                 required
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-slate-300 mb-1 font-medium">Difficulty Level</label>
+                <label className="block text-ink-secondary mb-1.5 font-medium">
+                  Difficulty
+                </label>
                 <select
                   value={difficulty}
                   onChange={(e) => setDifficulty(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 py-2.5 text-xs leading-4 text-ink-primary focus:outline-none transition-colors duration-150 ease-desk"
                 >
-                  <option value="easy">Beginner / Fundamentals</option>
-                  <option value="medium">Intermediate / Conceptual</option>
-                  <option value="hard">Advanced / Problem Solving</option>
+                  <option value="easy">Fundamentals</option>
+                  <option value="medium">Intermediate</option>
+                  <option value="hard">Advanced</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1 font-medium">Question Count</label>
+                <label className="block text-ink-secondary mb-1.5 font-medium">
+                  Questions
+                </label>
                 <select
                   value={numQuestions}
                   onChange={(e) => setNumQuestions(Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-amber-500"
+                  className="w-full bg-desk-950 border border-hairline focus:border-accent rounded-lg px-3 py-2.5 text-xs leading-4 text-ink-primary focus:outline-none transition-colors duration-150 ease-desk"
                 >
-                  <option value="3">3 Questions (Quick Sprint)</option>
-                  <option value="5">5 Questions (Standard)</option>
-                  <option value="10">10 Questions (Deep Assessment)</option>
+                  <option value="3">3 questions</option>
+                  <option value="5">5 questions</option>
+                  <option value="10">10 questions</option>
                 </select>
               </div>
             </div>
@@ -172,152 +180,163 @@ export default function QuizArena() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-semibold text-xs shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center space-x-2"
+              className="w-full h-10 rounded-lg bg-ink-primary hover:bg-white text-desk-950 font-medium text-xs shadow-inset-top disabled:opacity-50 transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98] flex items-center justify-center gap-2"
             >
-              <PlayIcon className="w-4 h-4" />
-              <span>{loading ? 'Synthesizing Questions...' : 'Launch Quiz Assessment'}</span>
+              {loading ? (
+                <LoaderIcon className="w-4 h-4 animate-spin" />
+              ) : (
+                <PlayIcon className="w-4 h-4" />
+              )}
+              <span>{loading ? 'Generating questions' : 'Start quiz'}</span>
             </button>
           </form>
         </div>
       ) : quizFinished ? (
-        /* Quiz Finished & Results Summary */
-        <div className="bg-slate-800/80 border border-slate-700 rounded-3xl p-8 text-center space-y-6">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center mx-auto shadow-xl shadow-amber-500/10">
-            <AwardIcon className="w-8 h-8" />
+        <div className="bg-desk-800 border border-hairline rounded-2xl p-8 max-w-2xl space-y-6">
+          <div className="w-12 h-12 rounded-xl bg-desk-700 border border-hairline flex items-center justify-center text-accent">
+            <AwardIcon className="w-6 h-6" />
           </div>
 
           <div>
-            <h2 className="text-2xl font-black text-slate-100">Assessment Completed!</h2>
-            <p className="text-xs text-slate-400 mt-1">Topic: {quiz.topic}</p>
+            <h2 className="text-xl font-medium text-ink-primary">Assessment completed</h2>
+            <p className="text-xs text-ink-secondary mt-1">{quiz.topic}</p>
           </div>
 
           {(() => {
             const score = calculateScore();
             return (
-              <div className="max-w-xs mx-auto p-4 bg-slate-900/80 border border-slate-800 rounded-2xl">
-                <div className="text-4xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-amber-400 to-orange-400">
+              <div className="p-5 bg-desk-950 border border-hairline border-l-2 border-l-accent rounded-xl space-y-1">
+                <div className="text-4xl font-medium font-mono tabular-nums text-accent">
                   {score.percentage}%
                 </div>
-                <div className="text-xs text-slate-400 mt-1">
-                  {score.correct} of {score.total} questions answered correctly
+                <div className="text-xs text-ink-secondary font-mono tabular-nums">
+                  {score.correct} of {score.total} correct
                 </div>
               </div>
             );
           })()}
 
-          <div className="flex justify-center space-x-3">
+          <div className="flex flex-wrap gap-3">
             <button
+              type="button"
               onClick={() => {
                 setQuizFinished(false);
                 setSelectedAnswers({});
                 setRevealed({});
                 setCurrentIdx(0);
               }}
-              className="px-5 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold transition-colors"
+              className="h-10 px-4 rounded-lg bg-desk-700 hover:bg-desk-600 border border-hairline text-ink-primary text-xs font-medium transition-colors duration-150 ease-desk"
             >
-              Retry Quiz
+              Retry quiz
             </button>
             <button
+              type="button"
               onClick={() => setQuiz(null)}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:opacity-90 text-white text-xs font-semibold shadow-md shadow-amber-500/20 transition-opacity"
+              className="h-10 px-4 rounded-lg bg-ink-primary hover:bg-white text-desk-950 text-xs font-medium shadow-inset-top transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98]"
             >
-              New Topic Assessment
+              New topic
             </button>
           </div>
         </div>
       ) : (
-        /* Question Runner */
-        <div className="space-y-6">
-          {/* Progress Bar & Indicators */}
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>
-              Question <strong className="text-slate-100">{currentIdx + 1}</strong> of {quiz.questions.length}
+        <div className="max-w-3xl space-y-5">
+          <div className="flex items-center justify-between text-xs text-ink-secondary">
+            <span className="font-mono tabular-nums">
+              Question <strong className="font-medium text-ink-primary">{currentIdx + 1}</strong> of{' '}
+              {quiz.questions.length}
             </span>
-            <span className="font-mono text-amber-400">{quiz.difficulty.toUpperCase()}</span>
+            <span className="font-mono text-accent">
+              {DIFFICULTY_LABELS[quiz.difficulty] || quiz.difficulty}
+            </span>
           </div>
 
-          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+          <div className="w-full bg-desk-800 h-1.5 rounded-full overflow-hidden">
             <div
-              className="bg-gradient-to-r from-amber-500 to-orange-500 h-full transition-all duration-300"
-              style={{ width: `${((currentIdx + 1) / quiz.questions.length) * 100}%` }}
+              className="bg-accent h-full w-full origin-left transition-transform duration-300 ease-desk"
+              style={{
+                transform: `scaleX(${(currentIdx + 1) / quiz.questions.length})`,
+              }}
             />
           </div>
 
-          {/* Current Question Card */}
           {(() => {
             const q = quiz.questions[currentIdx];
             const isRevealed = revealed[q.id];
             const chosen = selectedAnswers[q.id];
 
             return (
-              <div className="bg-slate-800/60 border border-slate-700 rounded-3xl p-6 space-y-6">
-                <h3 className="text-base sm:text-lg font-bold text-slate-100 leading-snug">
+              <div className="bg-desk-800 border border-hairline rounded-2xl p-6 space-y-5">
+                <h3 className="text-base sm:text-lg font-medium text-ink-primary leading-snug">
                   {q.question}
                 </h3>
 
-                {/* Options */}
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {q.options.map((opt, optIdx) => {
                     const isSelected = chosen === optIdx;
-                    let optionStyle = 'bg-slate-900/80 border-slate-700/80 text-slate-200 hover:border-slate-600';
+                    let optionStyle =
+                      'bg-desk-950 border-hairline text-ink-primary hover:border-hairline-strong';
 
                     if (isRevealed) {
                       if (optIdx === q.correctAnswer) {
-                        optionStyle = 'bg-emerald-500/20 border-emerald-500/60 text-emerald-200';
+                        optionStyle =
+                          'bg-semantic-positive/10 border-semantic-positive/50 text-ink-primary';
                       } else if (isSelected && optIdx !== q.correctAnswer) {
-                        optionStyle = 'bg-red-500/20 border-red-500/60 text-red-200';
+                        optionStyle =
+                          'bg-semantic-negative/10 border-semantic-negative/50 text-ink-primary';
                       }
                     } else if (isSelected) {
-                      optionStyle = 'bg-amber-500/20 border-amber-500 text-amber-200 shadow-md shadow-amber-500/10';
+                      optionStyle =
+                        'bg-desk-700 border-hairline-strong border-l-2 border-l-accent text-ink-primary shadow-inset-top';
                     }
 
                     return (
                       <button
                         key={optIdx}
+                        type="button"
                         onClick={() => handleSelectOption(q.id, optIdx)}
-                        className={`w-full text-left p-4 rounded-2xl border text-xs sm:text-sm font-medium flex items-center justify-between transition-all ${optionStyle}`}
+                        className={`w-full text-left p-3.5 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-3 transition-colors duration-150 ease-desk ${optionStyle}`}
                       >
-                        <div className="flex items-center space-x-3">
-                          <span className="w-6 h-6 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-mono text-xs">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-6 h-6 rounded-md bg-desk-800 border border-hairline flex items-center justify-center font-mono text-xs text-ink-secondary shrink-0">
                             {String.fromCharCode(65 + optIdx)}
                           </span>
                           <span>{opt}</span>
                         </div>
                         {isRevealed && optIdx === q.correctAnswer && (
-                          <CheckCircleIcon className="w-5 h-5 text-emerald-400 shrink-0" />
+                          <CheckCircleIcon className="w-4 h-4 text-semantic-positive shrink-0" />
                         )}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Explanation Reveal */}
                 {isRevealed && (
-                  <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-700 text-xs space-y-1">
-                    <span className="font-semibold text-amber-400">Explanation:</span>
-                    <p className="text-slate-300">{q.explanation}</p>
+                  <div className="p-4 rounded-xl bg-desk-950 border border-hairline border-l-2 border-l-accent text-xs space-y-1">
+                    <span className="font-medium text-accent">Explanation</span>
+                    <p className="text-ink-secondary leading-relaxed">{q.explanation}</p>
                   </div>
                 )}
 
-                {/* Controls */}
-                <div className="flex items-center justify-between pt-4 border-t border-slate-700/60">
+                <div className="flex items-center justify-between pt-4 border-t border-hairline">
                   {!isRevealed ? (
                     <button
+                      type="button"
                       onClick={() => handleCheckAnswer(q.id)}
                       disabled={chosen === undefined}
-                      className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-md shadow-amber-500/20 transition-all"
+                      className="h-9 px-4 rounded-lg bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-desk-950 text-xs font-medium transition-colors duration-150 ease-desk active:scale-[0.98]"
                     >
-                      Check Answer
+                      Check answer
                     </button>
                   ) : (
                     <div />
                   )}
 
-                  <div className="flex space-x-2">
+                  <div className="flex items-center gap-2">
                     {currentIdx > 0 && (
                       <button
+                        type="button"
                         onClick={() => setCurrentIdx((i) => i - 1)}
-                        className="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-medium"
+                        className="h-9 px-4 rounded-lg bg-desk-700 hover:bg-desk-600 border border-hairline text-ink-primary text-xs font-medium transition-colors duration-150 ease-desk"
                       >
                         Previous
                       </button>
@@ -325,17 +344,19 @@ export default function QuizArena() {
 
                     {currentIdx < quiz.questions.length - 1 ? (
                       <button
+                        type="button"
                         onClick={() => setCurrentIdx((i) => i + 1)}
-                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium shadow-md shadow-indigo-500/20"
+                        className="h-9 px-4 rounded-lg bg-ink-primary hover:bg-white text-desk-950 text-xs font-medium shadow-inset-top transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98]"
                       >
-                        Next Question
+                        Next question
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={handleFinishQuiz}
-                        className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-bold shadow-md shadow-emerald-500/20"
+                        className="h-9 px-4 rounded-lg bg-ink-primary hover:bg-white text-desk-950 text-xs font-medium shadow-inset-top transition-[transform,opacity,background-color] duration-150 ease-desk active:scale-[0.98]"
                       >
-                        Finish & View Results
+                        Finish quiz
                       </button>
                     )}
                   </div>

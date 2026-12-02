@@ -7,33 +7,45 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
-      colors: {
-        brand: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
-          950: '#1e1b4b',
-        },
-        agent: {
-          coordinator: '#8b5cf6',
-          tutor: '#3b82f6',
-          planner: '#10b981',
-          quiz: '#f59e0b',
-          rag: '#ec4899',
-          recommendation: '#06b6d4',
-          progress: '#a855f7'
-        }
+      fontFamily: {
+        sans: ['"Instrument Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+        serif: ['Newsreader', 'Georgia', 'serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
-      animation: {
-        'pulse-subtle': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-      }
+      colors: {
+        desk: {
+          950: '#12110f',
+          900: '#161513',
+          800: '#1c1a18',
+          700: '#262421',
+          600: '#312e2a',
+        },
+        ink: {
+          primary: '#efe9de',
+          secondary: '#aaa398',
+          muted: '#8a847a',
+        },
+        accent: {
+          DEFAULT: '#e09f3e',
+          hover: '#eab056',
+          muted: '#c8882b',
+        },
+        semantic: {
+          positive: '#4cc38a',
+          negative: '#e5484d',
+        },
+      },
+      borderColor: {
+        hairline: 'rgba(239, 233, 222, 0.08)',
+        'hairline-strong': 'rgba(239, 233, 222, 0.16)',
+      },
+      transitionTimingFunction: {
+        desk: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+      boxShadow: {
+        'inset-top': 'inset 0 1px 0 rgba(239, 233, 222, 0.08)',
+        'modal': '0 16px 40px rgba(0, 0, 0, 0.45)',
+      },
     },
   },
   plugins: [],

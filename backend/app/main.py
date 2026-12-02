@@ -62,7 +62,13 @@ class ChatRequest(BaseModel):
     message: str
     history: Optional[List[Dict[str, Any]]] = []
     documentId: Optional[str] = None
+    sessionId: Optional[str] = None
     config: Optional[Dict[str, Any]] = {}
+
+
+class CreateChatSessionRequest(BaseModel):
+    title: Optional[str] = "New chat"
+    documentId: Optional[str] = None
 
 
 class PlanRequest(BaseModel):
@@ -622,16 +628,53 @@ def change_password(
     return {"status": "password_updated"}
 
 
-@app.get("/api/coordinator/history")
-def get_chat_history(authorization: Optional[str] = Header(None)):
+@app.get("/api/coordinator/sessions")
+def list_chat_sessions(authorization: Optional[str] = Header(None)):
     user_id = resolve_user_id(authorization)
-    return db.get_chat_history(user_id)
+    return db.list_chat_sessions(user_id)
+
+
+@app.post("/api/coordinator/sessions")
+def create_chat_session(
+    req: CreateChatSessionRequest,
+    authorization: Optional[str] = Header(None),
+):
+    user_id = resolve_user_id(authorization)
+    return db.create_chat_session(
+        user_id=user_id,
+        title=req.title or "New chat",
+        document_id=req.documentId,
+    )
+
+
+@app.delete("/api/coordinator/sessions/{session_id}")
+def delete_chat_session(
+    session_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    user_id = resolve_user_id(authorization)
+    deleted = db.delete_chat_session(user_id, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat session not found.")
+    return {"status": "deleted", "id": session_id}
+
+
+@app.get("/api/coordinator/history")
+def get_chat_history(
+    session_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+):
+    user_id = resolve_user_id(authorization)
+    return db.get_chat_history(user_id, session_id=session_id)
 
 
 @app.delete("/api/coordinator/history")
-def clear_chat_history(authorization: Optional[str] = Header(None)):
+def clear_chat_history(
+    session_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+):
     user_id = resolve_user_id(authorization)
-    deleted = db.clear_chat_history(user_id)
+    deleted = db.clear_chat_history(user_id, session_id=session_id)
     return {"status": "cleared", "deletedCount": deleted}
 
 
@@ -656,7 +699,12 @@ async def chat(
         request_config=req.config,
     )
 
-    prior_history = db.get_chat_history(user_id, limit=10) or req.history or []
+    session_id = (req.sessionId or "").strip() or None
+    prior_history = (
+        db.get_chat_history(user_id, limit=10, session_id=session_id)
+        if session_id
+        else (req.history or [])
+    )
 
     try:
         agent, routing_reason = _route_request_with_llm(
@@ -696,6 +744,14 @@ async def chat(
     except llm.LLMError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
+    if not session_id:
+        created_session = db.create_chat_session(
+            user_id=user_id,
+            title=user_text,
+            document_id=req.documentId,
+        )
+        session_id = created_session["id"]
+
     reason = f"{cfg.provider_label} ({cfg.model}) • {routing_reason}"
     note = f"Coordinator analyzed student prompt -> Routed to specialized {agent} Agent."
 
@@ -705,6 +761,7 @@ async def chat(
         content=user_text,
         document_id=req.documentId,
         timestamp=now_str,
+        session_id=session_id,
     )
     db.save_chat_message(
         user_id=user_id,
@@ -716,6 +773,7 @@ async def chat(
         content=reply_content,
         document_id=req.documentId,
         timestamp=now_str,
+        session_id=session_id,
     )
     db.log_activity(
         user_id=user_id,
@@ -724,8 +782,11 @@ async def chat(
         agent=f"{agent.title()} Agent",
         duration_minutes=5.0,
     )
+    session_obj = db.get_chat_session(user_id, session_id)
 
     return {
+        "sessionId": session_id,
+        "session": session_obj,
         "agent": agent,
         "delegationReason": reason,
         "content": reply_content,
